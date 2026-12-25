@@ -127,3 +127,74 @@ def test_env_loader_rejects_http_for_native_provider_and_skips_disabled_routes(m
     ]))
     with pytest.raises(ValueError, match="HTTPS"):
         router_from_env()
+
+
+def test_anthropic_adapter_converts_openai_style_tool_exchange(monkeypatch):
+    from overmind_browser.llm import adapters
+    seen = {}
+
+    def fake_post(provider, url, headers, payload, timeout):
+        seen.update(payload)
+        return {"model": "claude-test", "content": [{"type": "text", "text": "done"}],
+                "stop_reason": "end_turn", "usage": {"input_tokens": 5, "output_tokens": 2}}
+
+    monkeypatch.setattr(adapters, "post_json", fake_post)
+    adapter = AnthropicAdapter(api_key="test")
+    request = LLMRequest("claude-test", (
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "click"},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "call-1", "type": "function",
+            "function": {"name": "click", "arguments": '{"selector":"#go"}'},
+        }]},
+        {"role": "tool", "tool_call_id": "call-1", "content": '{"status":"executed_unverified"}'},
+    ), tools=(ToolDefinition("click", "Click", {"type": "object"}),))
+    result = adapter.generate(request)
+    assert seen["messages"][1]["content"][0]["type"] == "tool_use"
+    assert seen["messages"][2]["content"][0]["type"] == "tool_result"
+    assert seen["messages"][2]["content"][0]["tool_use_id"] == "call-1"
+    assert result.content == "done"
+
+
+def test_gemini_adapter_converts_tool_exchange_and_maps_response_id(monkeypatch):
+    from overmind_browser.llm import adapters
+    seen = {}
+
+    def fake_post(provider, url, headers, payload, timeout):
+        seen.update(payload)
+        return {"candidates": [{"content": {"parts": [{"text": "done"}]},
+                                "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 1}}
+
+    monkeypatch.setattr(adapters, "post_json", fake_post)
+    adapter = GeminiAdapter(api_key="test")
+    request = LLMRequest("gemini-test", (
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "click"},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "gemini-0", "type": "function",
+            "function": {"name": "click", "arguments": '{"selector":"#go"}'},
+        }]},
+        {"role": "tool", "tool_call_id": "gemini-0", "content": '{"status":"executed_unverified"}'},
+    ), tools=(ToolDefinition("click", "Click", {"type": "object"}),))
+    result = adapter.generate(request)
+    assert seen["contents"][1]["role"] == "model"
+    assert seen["contents"][1]["parts"][0]["functionCall"]["name"] == "click"
+    assert seen["contents"][2]["parts"][0]["functionResponse"]["name"] == "click"
+    assert result.content == "done"
+
+
+def test_gemini_tool_calls_receive_stable_ids_when_provider_omits_them(monkeypatch):
+    from overmind_browser.llm import adapters
+
+    def fake_post(provider, url, headers, payload, timeout):
+        return {"candidates": [{"content": {"parts": [
+            {"functionCall": {"name": "navigate", "args": {"url": "https://example.test"}}}
+        ]}, "finishReason": "STOP"}]}
+
+    monkeypatch.setattr(adapters, "post_json", fake_post)
+    result = GeminiAdapter(api_key="test").generate(LLMRequest(
+        "gemini-test", ({"role": "user", "content": "go"},),
+        tools=(ToolDefinition("navigate", "Navigate", {"type": "object"}),),
+    ))
+    assert result.tool_calls[0].id == "gemini-0"
