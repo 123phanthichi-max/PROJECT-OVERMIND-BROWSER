@@ -12,7 +12,13 @@ fi
 if [ ! -x ".venv/bin/overmind-browser" ]; then
   python3 -m venv .venv
   .venv/bin/python -m pip install --upgrade pip
-  .venv/bin/python -m pip install -e .
+  .venv/bin/python -m pip install -e ".[browser]"
+  .venv/bin/playwright install chromium
+fi
+
+if ! .venv/bin/python -c "import playwright" >/dev/null 2>&1; then
+  .venv/bin/python -m pip install -e ".[browser]"
+  .venv/bin/playwright install chromium
 fi
 
 mkdir -p .overmind
