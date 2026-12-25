@@ -2,7 +2,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
-from .types import Capability, LLMProvider, LLMRequest, LLMResponse, ProviderError
+from .types import (Capability, LLMProvider, LLMRequest, LLMResponse,
+                    ProviderCapabilities, ProviderError)
 
 @dataclass(frozen=True, slots=True)
 class ProviderRoute:
@@ -10,6 +11,11 @@ class ProviderRoute:
     model: str
     priority: int = 100
     enabled: bool = True
+    capabilities: ProviderCapabilities | None = None
+
+    def supports(self, required: frozenset[Capability]) -> bool:
+        declared = self.capabilities or self.provider.capabilities
+        return declared.supports(required)
 
 class ModelRouter:
     def __init__(self, routes: Iterable[ProviderRoute], *, max_fallbacks: int = 1) -> None:
@@ -27,7 +33,7 @@ class ModelRouter:
             needed = needed | frozenset({Capability.TOOL_CALLING})
         if request.response_format == "json":
             needed = needed | frozenset({Capability.JSON_MODE})
-        candidates = [r for r in self.routes if r.provider.capabilities.supports(needed)]
+        candidates = [r for r in self.routes if r.supports(needed)]
         if not candidates:
             raise ProviderError("router", "no configured route supports required capabilities")
         failures: list[str] = []
@@ -44,4 +50,3 @@ class ModelRouter:
                 if not exc.retryable:
                     break
         raise ProviderError("router", "eligible routes failed (" + "; ".join(failures) + ")")
-
