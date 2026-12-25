@@ -103,6 +103,6 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ### Build with GitHub Actions
 
-The `Android APK` workflow builds the debug APK on pushes, pull requests, and manual dispatch. Download the `overmind-browser-debug-apk` artifact from the workflow run.
+The `Android APK` workflow builds the debug APK when Android source files change on a push, or when manually dispatched. Backend-only commits do not trigger APK builds. Download the `overmind-browser-debug-apk` artifact from the workflow run.
 
 This first APK is a remote-dashboard shell; the dashboard now exposes the task API and human approval flow. The authenticated dashboard can navigate, click a CSS selector, capture a browser screenshot, submit a bounded AI browser task, monitor its progress and approve/deny sensitive actions. Configure one or more tool-capable provider routes with environment variables as documented in [InstaBox setup](docs/INSTABOX_SETUP.md). A native live screenshot/refresh surface, richer action verification, and end-to-end tests on a real InstaBox machine are still outstanding. Debug APKs are unsigned for Play Store distribution.
