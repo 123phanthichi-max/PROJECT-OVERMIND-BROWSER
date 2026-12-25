@@ -88,7 +88,7 @@ class BrowserWorker:
                         body = ""
                     fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
                     result = BrowserSnapshot(url=str(page.url), title=page.title(),
-                        dom_fingerprint=fingerprint, frame_count=len(page.frames))
+                        dom_fingerprint=fingerprint, frame_count=len(page.frames), page_text=body[:12000])
                 elif job.name in {"agent_navigate", "agent_click"}:
                     from .verification import executed_unverified, verify_navigation
                     from hashlib import sha256
@@ -99,7 +99,7 @@ class BrowserWorker:
                             body = ""
                         fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
                         return BrowserSnapshot(url=str(page.url), title=page.title(),
-                            dom_fingerprint=fingerprint, frame_count=len(page.frames))
+                            dom_fingerprint=fingerprint, frame_count=len(page.frames), page_text=body[:12000])
                     before = snapshot_now()
                     try:
                         if job.name == "agent_navigate":
