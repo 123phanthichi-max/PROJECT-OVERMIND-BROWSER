@@ -80,46 +80,6 @@ class Handler(BaseHTTPRequestHandler):
         return bool(morsel and secrets.compare_digest(morsel.value, SESSION_TOKEN))
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path != "/pair":
-            self.send_body(HTTPStatus.NOT_FOUND, b"Not found.", "text/plain; charset=utf-8")
-            return
-        global PAIR_CODE_USED
-        if int(self.headers.get("Content-Length", "0") or "0") > 1024:
-            self.send_body(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, b"Request too large.",
-                           "text/plain; charset=utf-8")
-            return
-        if "application/x-www-form-urlencoded" not in self.headers.get("Content-Type", ""):
-            self.send_body(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, b"Expected form encoding.",
-                           "text/plain; charset=utf-8")
-            return
-        raw = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
-        from urllib.parse import parse_qs
-        code = parse_qs(raw.decode("utf-8", errors="replace")).get("code", [""])[0]
-        with PAIR_LOCK:
-            valid = (not PAIR_CODE_USED) and secrets.compare_digest(code, PAIR_CODE)
-            if valid:
-                PAIR_CODE_USED = True
-        if not valid:
-            self.send_body(HTTPStatus.UNAUTHORIZED, b"Invalid or already-used pairing code.",
-                           "text/plain; charset=utf-8")
-            return
-        cookie = f"overmind_session={SESSION_TOKEN}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400"
-        self.send_response(HTTPStatus.SEE_OTHER)
-        self.send_header("Location", "/")
-        self.send_header("Set-Cookie", cookie)
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-
-    def send_json(self, status: int, payload: dict) -> None:
-        self.send_body(status, json.dumps(payload).encode(),
-                       "application/json; charset=utf-8")
-
-    def api_origin_ok(self) -> bool:
-        origin = self.headers.get("Origin")
-        return bool(origin) and urlparse(origin).netloc == self.headers.get("Host")
-
-    def do_POST(self) -> None:
-        parsed = urlparse(self.path)
         size = int(self.headers.get("Content-Length", "0") or "0")
         if size > 32768:
             self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Request too large."})
