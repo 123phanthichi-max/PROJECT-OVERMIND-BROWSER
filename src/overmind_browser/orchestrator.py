@@ -238,6 +238,10 @@ class AgentOrchestrator:
 
                     before = await self.browser.snapshot()
                     target = args.get("url", args.get("selector", ""))
+                    if call.name == "scroll":
+                        target = f"{args['direction']}:{args['amount']}"
+                    elif call.name == "type_text":
+                        target = f"{args['selector']}:{args['text']}"
                     loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
                     if loop.should_stop:
                         await self.session.finish(success=False)
