@@ -1,0 +1,130 @@
+"""Single-threaded Playwright worker for authenticated, user-directed browser control."""
+from __future__ import annotations
+
+import ipaddress
+import queue
+import socket
+import threading
+from concurrent.futures import Future
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+
+@dataclass
+class _Job:
+    name: str
+    payload: dict
+    future: Future
+
+
+def public_http_url(url: str) -> tuple[bool, str]:
+    """Fail-closed URL check for direct hosts and DNS answers.
+
+    This is defense in depth, not a substitute for network-level egress controls.
+    """
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return False, "Only absolute HTTP(S) URLs are allowed."
+        host = parsed.hostname.rstrip(".").lower()
+        if host == "localhost" or host.endswith((".localhost", ".local")):
+            return False, "Local hostnames are blocked."
+        try:
+            direct = ipaddress.ip_address(host)
+            addresses = [direct]
+        except ValueError:
+            answers = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                                         type=socket.SOCK_STREAM)
+            addresses = list({ipaddress.ip_address(item[4][0]) for item in answers})
+        if not addresses or any(not address.is_global for address in addresses):
+            return False, "Host resolves to a non-public IP address."
+        return True, "Public HTTP(S) URL."
+    except (ValueError, OSError, socket.gaierror):
+        return False, "URL could not be safely resolved."
+
+
+class BrowserWorker:
+    """Owns Playwright on one thread because its sync API is thread-affine."""
+
+    def __init__(self) -> None:
+        self._jobs: queue.Queue[_Job | None] = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="overmind-browser", daemon=True)
+        self._ready = threading.Event()
+        self._state = {"available": False, "running": False, "url": "", "title": "",
+                       "error": "Browser engine has not started."}
+        self._thread.start()
+        self._ready.wait(timeout=8)
+
+    def _run(self) -> None:
+        playwright = browser = page = None
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = sync_playwright().start()
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(viewport={"width": 1280, "height": 800})
+            page = context.new_page()
+            page.route("**/*", self._route_guard)
+            self._state.update(available=True, running=True, error="")
+        except Exception as exc:
+            self._state.update(available=False, running=False,
+                               error=f"{type(exc).__name__}: {exc}")
+        self._ready.set()
+        while True:
+            job = self._jobs.get()
+            if job is None:
+                break
+            try:
+                if not self._state["available"] or page is None:
+                    raise RuntimeError(self._state["error"] or "Browser engine unavailable.")
+                if job.name == "navigate":
+                    url = str(job.payload.get("url", ""))
+                    allowed, reason = public_http_url(url)
+                    if not allowed:
+                        raise PermissionError(reason)
+                    page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                    result = {"url": page.url, "title": page.title(), "status": "loaded"}
+                    self._state.update(url=page.url, title=page.title(), error="")
+                elif job.name == "click":
+                    selector = str(job.payload.get("selector", ""))[:500]
+                    if not selector:
+                        raise ValueError("A CSS selector is required.")
+                    page.locator(selector).click(timeout=8000)
+                    result = {"url": page.url, "title": page.title(),
+                              "status": "executed_unverified"}
+                    self._state.update(url=page.url, title=page.title())
+                elif job.name == "screenshot":
+                    result = page.screenshot(type="png", full_page=False)
+                elif job.name == "status":
+                    result = dict(self._state)
+                else:
+                    raise ValueError("Unknown browser command.")
+                job.future.set_result(result)
+            except Exception as exc:
+                self._state["error"] = f"{type(exc).__name__}: {exc}"
+                job.future.set_exception(exc)
+        try:
+            if browser:
+                browser.close()
+            if playwright:
+                playwright.stop()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _route_guard(route) -> None:
+        allowed, _ = public_http_url(route.request.url)
+        if allowed:
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    def call(self, name: str, payload: dict | None = None, timeout: float = 25):
+        if not self._thread.is_alive():
+            raise RuntimeError("Browser worker is not running.")
+        future: Future = Future()
+        self._jobs.put(_Job(name, payload or {}, future))
+        return future.result(timeout=timeout)
+
+    def close(self) -> None:
+        self._jobs.put(None)
+        self._thread.join(timeout=5)
