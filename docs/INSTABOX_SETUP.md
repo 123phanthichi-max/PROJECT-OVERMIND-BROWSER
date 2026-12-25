@@ -12,7 +12,24 @@ bash scripts/start_instabox.sh
 
 The script creates a small virtual environment, installs the project and Playwright, downloads Chromium on first start, then starts the service in the background and prints the pairing code. The log is saved in `.overmind/server.log`. Enter the code only in your OVERMIND app.
 
-## 2. Publish the port privately
+## 2. Configure one or more model providers
+
+The agent requires at least one API route with tool-calling capability. Set the provider keys as environment variables in the InstaBox machine terminal. Keys are never entered into the Android app or saved in the repository.
+
+Example for OpenAI-compatible endpoints (you can add DeepSeek, Groq, Mistral, Together AI or OpenRouter by changing the HTTPS base URL and model name):
+
+```sh
+export OPENAI_API_KEY="your-key"
+export DEEPSEEK_API_KEY="your-key"
+export OVERMIND_LLM_ROUTES='[
+  {"provider":"openai_compatible","name":"openai","model":"YOUR_TOOL_CAPABLE_MODEL","api_key_env":"OPENAI_API_KEY","base_url":"https://api.openai.com/v1","capabilities":["text","tool_calling"],"priority":10},
+  {"provider":"openai_compatible","name":"deepseek","model":"YOUR_TOOL_CAPABLE_MODEL","api_key_env":"DEEPSEEK_API_KEY","base_url":"https://api.deepseek.com/v1","capabilities":["text","tool_calling"],"priority":20}
+]'
+```
+
+Native `anthropic` and `gemini` provider routes are also supported. Add each as another JSON object with `provider`, `name`, `model`, `api_key_env`, and `capabilities`. Use `["text","tool_calling"]` for the browser agent. Fallback is bounded and only occurs for retryable provider failures. If no route is configured, browser controls still work but AI tasks are unavailable.
+
+## 3. Publish the port privately
 
 Open the machine's Ports panel in the InstaBox dashboard and publish TCP port `8765` as a **private HTTPS port**. This dashboard flow is easiest because it avoids needing a separate CLI login. If using the CLI instead, the documented shape is:
 
@@ -22,7 +39,7 @@ instabox port publish <machine> 8765 --private
 
 The InstaBox dashboard's Ports/Publish control is also suitable if it offers the private option. Use the private URL/token flow. Do not publish an unauthenticated browser-control API publicly.
 
-## 3. Pair Android
+## 4. Pair Android
 
 Paste the private HTTPS URL into the server field and the pairing code printed by the server into the pairing-code field. The app sends the code to `/pair` in an HTTPS POST body (not the URL); the server exchanges it for an HttpOnly session cookie and redirects to the dashboard.
 
@@ -40,5 +57,5 @@ Paste the private HTTPS URL into the server field and the pairing code printed b
 
 - `GET /health`: health probe.
 - `POST /pair` (`application/x-www-form-urlencoded`): one-time device pairing exchange.
-- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`, and `POST /api/click`: authenticated browser control endpoints.
+- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`, and `POST /api/click`: authenticated manual browser controls.\n- `POST /api/task`: start one bounded AI browser task; `GET /api/agent`: inspect task status and pending approvals.\n- `POST /api/approvals/{approval_id}`: approve or deny a sensitive action requested by the agent. Same-origin HTTPS is required for state-changing API calls.
 - `GET /`: authenticated dashboard.
