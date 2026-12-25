@@ -10,7 +10,7 @@ From the repository root in the machine terminal, run one command:
 bash scripts/start_instabox.sh
 ```
 
-The script creates a small virtual environment, installs this project, starts the service in the background, and prints the pairing code. The log is saved in `.overmind/server.log`. Enter the code only in your OVERMIND app.
+The script creates a small virtual environment, installs the project and Playwright, downloads Chromium on first start, then starts the service in the background and prints the pairing code. The log is saved in `.overmind/server.log`. Enter the code only in your OVERMIND app.
 
 ## 2. Publish the port privately
 
@@ -24,7 +24,7 @@ The InstaBox dashboard's Ports/Publish control is also suitable if it offers the
 
 ## 3. Pair Android
 
-Paste the private HTTPS URL into the server field and the pairing code printed by the server into the pairing-code field. The app opens `/pair`; the server exchanges the code for an HttpOnly session cookie and redirects to the dashboard.
+Paste the private HTTPS URL into the server field and the pairing code printed by the server into the pairing-code field. The app sends the code to `/pair` in an HTTPS POST body (not the URL); the server exchanges it for an HttpOnly session cookie and redirects to the dashboard.
 
 ## Security and limitations
 
@@ -32,11 +32,13 @@ Paste the private HTTPS URL into the server field and the pairing code printed b
 - The app accepts remote HTTPS only.
 - The private port token and pairing code grant access; never commit or publicly share them.
 - The pairing code is single-use. Restarting the server generates a new code and invalidates previous session cookies.
-- The current endpoint provides health and dashboard only. It does not yet execute browser actions.
+- The authenticated dashboard can navigate to public HTTP(S) websites and request a screenshot. Local/private IP destinations are blocked by a DNS/IP guard; network-level egress filtering is still recommended because application checks are not a perfect SSRF boundary.
+- Click automation is available through the internal worker but is not yet exposed as a dashboard control.
 - The cookie is marked Secure when the gateway forwards `X-Forwarded-Proto: https`. Verify this behavior in the deployed environment before production use.
 
 ## Endpoints
 
 - `GET /health`: health probe.
-- `GET /pair?code=...`: one-time device pairing exchange.
+- `POST /pair` (`application/x-www-form-urlencoded`): one-time device pairing exchange.
+- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`: authenticated browser control endpoints.
 - `GET /`: authenticated dashboard.
