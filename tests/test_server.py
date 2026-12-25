@@ -106,3 +106,73 @@ def test_api_status_requires_pairing(monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def pair_client(conn):
+    conn.request("POST", "/pair", body="code=pair-code-test",
+                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    response = conn.getresponse()
+    response.read()
+    assert response.status == 303
+    return response.getheader("Set-Cookie").split(";", 1)[0]
+
+
+def test_agent_task_endpoint_requires_pairing_and_same_origin(monkeypatch):
+    class FakeBrowser:
+        def call(self, name, payload=None, timeout=25):
+            return {"available": True, "url": "https://example.test"}
+
+    class FakeAgent:
+        def start(self, task):
+            return {"task_id": "task-123", "status": "running", "task": task}
+        def status(self):
+            return {"task_id": "task-123", "status": "running",
+                    "pending_approvals": []}
+        def decide(self, approval_id, approved):
+            return {"approval_id": approval_id, "decision": "approved" if approved else "denied"}
+
+    monkeypatch.setattr(app, "BROWSER", FakeBrowser())
+    monkeypatch.setattr(app, "AGENT", FakeAgent())
+    server, thread = run_server(monkeypatch)
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        body = json.dumps({"task": "Inspect example.test"})
+        conn.request("POST", "/api/task", body=body,
+                     headers={"Content-Type": "application/json",
+                              "Origin": f"https://127.0.0.1:{server.server_port}"})
+        denied = conn.getresponse()
+        denied.read()
+        assert denied.status == 401
+
+        cookie = pair_client(conn)
+        conn.request("POST", "/api/task", body=body,
+                     headers={"Content-Type": "application/json", "Cookie": cookie,
+                              "Origin": f"http://127.0.0.1:{server.server_port}"})
+        cross_origin = conn.getresponse()
+        cross_origin.read()
+        assert cross_origin.status == 403
+
+        conn.request("POST", "/api/task", body=body,
+                     headers={"Content-Type": "application/json", "Cookie": cookie,
+                              "Origin": f"https://127.0.0.1:{server.server_port}"})
+        accepted = conn.getresponse()
+        payload = json.loads(accepted.read())
+        assert accepted.status == 202
+        assert payload["task_id"] == "task-123"
+
+        conn.request("GET", "/api/agent", headers={"Cookie": cookie})
+        status = conn.getresponse()
+        assert status.status == 200
+        assert json.loads(status.read())["status"] == "running"
+
+        conn.request("POST", "/api/approvals/approve-1", body=json.dumps({"approved": True}),
+                     headers={"Content-Type": "application/json", "Cookie": cookie,
+                              "Origin": f"https://127.0.0.1:{server.server_port}"})
+        approval = conn.getresponse()
+        assert approval.status == 200
+        assert json.loads(approval.read())["decision"] == "approved"
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
