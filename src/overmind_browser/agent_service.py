@@ -55,6 +55,17 @@ class _BrowserFacade:
             self.worker.call, "agent_click", {"selector": selector}, timeout=12
         )
 
+    async def type_text(self, selector: str, text: str) -> ActionReceipt:
+        return await asyncio.to_thread(
+            self.worker.call, "agent_type", {"selector": selector, "text": text}, timeout=12
+        )
+
+    async def scroll(self, direction: str, amount: int) -> ActionReceipt:
+        return await asyncio.to_thread(
+            self.worker.call, "agent_scroll",
+            {"direction": direction, "amount": amount}, timeout=12
+        )
+
 
 @dataclass
 class _Approval:
