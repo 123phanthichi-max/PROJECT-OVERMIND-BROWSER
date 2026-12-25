@@ -11,6 +11,9 @@ The project is being built around a strict rule: **a browser command returning i
 - Immutable action receipts with verified / unverified / failed / blocked states.
 - Atomic per-session action and navigation budgets.
 - Repeated-action circuit breaker.
+- Cooperative pause/resume/cancel task-session state machine.
+- Fresh page/frame registry that avoids reusing detached frame handles.
+- Browser failure classification and bounded recovery recommendations.
 - Pre-action URL scope policy and conservative sensitive-text signal scan.
 - Failure coverage matrix and architecture notes.
 - GitHub Actions unit-test workflow.
