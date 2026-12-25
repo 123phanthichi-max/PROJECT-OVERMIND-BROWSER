@@ -40,6 +40,11 @@ def test_pairing_sets_session_cookie_and_unlocks_dashboard(monkeypatch):
     server, thread = run_server(monkeypatch)
     try:
         conn = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        conn.request("GET", "/pair?code=pair-code-test")
+        legacy = conn.getresponse()
+        legacy.read()
+        assert legacy.status == 405
+
         conn.request("POST", "/pair", body="code=wrong-code",
                      headers={"Content-Type": "application/x-www-form-urlencoded"})
         denied = conn.getresponse()
