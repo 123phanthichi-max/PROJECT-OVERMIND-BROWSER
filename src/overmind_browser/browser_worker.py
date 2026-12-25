@@ -74,9 +74,11 @@ class BrowserWorker:
             if job is None:
                 break
             try:
-                if not self._state["available"] or page is None:
+                if job.name == "status":
+                    result = dict(self._state)
+                elif not self._state["available"] or page is None:
                     raise RuntimeError(self._state["error"] or "Browser engine unavailable.")
-                if job.name == "navigate":
+                elif job.name == "navigate":
                     url = str(job.payload.get("url", ""))
                     allowed, reason = public_http_url(url)
                     if not allowed:
@@ -94,8 +96,6 @@ class BrowserWorker:
                     self._state.update(url=page.url, title=page.title())
                 elif job.name == "screenshot":
                     result = page.screenshot(type="png", full_page=False)
-                elif job.name == "status":
-                    result = dict(self._state)
                 else:
                     raise ValueError("Unknown browser command.")
                 job.future.set_result(result)
