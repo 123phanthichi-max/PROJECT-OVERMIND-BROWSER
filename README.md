@@ -53,6 +53,7 @@ A click currently returns `executed_unverified` unless a task-specific postcondi
 
 ## Research and design
 
+- [Upstream failure catalogue](docs/UPSTREAM_FAILURES.md)
 - [Failure coverage matrix](docs/FAILURE_COVERAGE.md)
 - [Architecture and retry rules](docs/ARCHITECTURE.md)
 
