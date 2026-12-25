@@ -78,6 +78,10 @@ class Handler(BaseHTTPRequestHandler):
         cookie.load(self.headers.get("Cookie", ""))
         morsel = cookie.get("overmind_session")
         return bool(morsel and secrets.compare_digest(morsel.value, SESSION_TOKEN))
+    def send_json(self, status: int, payload: dict) -> None:
+        self.send_body(status, json.dumps(payload).encode(),
+                       "application/json; charset=utf-8")
+
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         size = int(self.headers.get("Content-Length", "0") or "0")
