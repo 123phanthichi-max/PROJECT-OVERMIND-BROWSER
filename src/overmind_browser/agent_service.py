@@ -12,6 +12,7 @@ from .browser_worker import BrowserWorker
 from .llm import router_from_env
 from .models import ActionReceipt, BrowserSnapshot
 from .orchestrator import AgentOrchestrator
+from .session import TaskSession
 
 
 def _snapshot_json(snapshot: BrowserSnapshot | None) -> dict[str, Any] | None:
@@ -77,6 +78,8 @@ class AgentService:
         self._task: dict[str, Any] | None = None
         self._thread: threading.Thread | None = None
         self._approvals: dict[str, _Approval] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._session: TaskSession | None = None
 
     def start(self, task: str) -> dict[str, Any]:
         with self._lock:
@@ -87,7 +90,7 @@ class AgentService:
                 "task_id": task_id, "task": task, "status": "running",
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
-                "steps": [], "final_message": "", "reason": None,
+                "steps": [], "final_message": "", "reason": None, "session_state": "ready",
                 "provider": None, "model": None,
             }
             self._thread = threading.Thread(
@@ -98,27 +101,35 @@ class AgentService:
             return self._public_task()
 
     def _run_task(self, task_id: str, task: str) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        session = TaskSession()
+        with self._lock:
+            self._loop, self._session = loop, session
         try:
-            router = router_from_env()
-            facade = _BrowserFacade(self.browser)
+            async def execute():
+                router = router_from_env()
+                facade = _BrowserFacade(self.browser)
 
-            async def request_approval(action: str, arguments: Mapping[str, Any]) -> bool:
-                approval_id = secrets.token_urlsafe(10)
-                item = _Approval(
-                    approval_id=approval_id, task_id=task_id, action=action,
-                    arguments=dict(arguments),
-                    description=f"Agent requests browser action: {action}",
-                )
-                with self._lock:
-                    self._approvals[approval_id] = item
-                approved = await asyncio.to_thread(item.event.wait, self.approval_timeout)
-                with self._lock:
-                    self._approvals.pop(approval_id, None)
-                return bool(approved and item.decision is True)
+                async def request_approval(action: str, arguments: Mapping[str, Any]) -> bool:
+                    approval_id = secrets.token_urlsafe(10)
+                    item = _Approval(
+                        approval_id=approval_id, task_id=task_id, action=action,
+                        arguments=dict(arguments),
+                        description=f"Agent requests browser action: {action}",
+                    )
+                    with self._lock:
+                        self._approvals[approval_id] = item
+                    approved = await asyncio.to_thread(item.event.wait, self.approval_timeout)
+                    with self._lock:
+                        self._approvals.pop(approval_id, None)
+                    return bool(approved and item.decision is True)
 
-            result = asyncio.run(AgentOrchestrator(
-                router, facade, approval=request_approval
-            ).run(task))
+                return await AgentOrchestrator(
+                    router, facade, approval=request_approval, session=session
+                ).run(task)
+
+            result = loop.run_until_complete(execute())
             with self._lock:
                 if self._task and self._task["task_id"] == task_id:
                     self._task.update(
@@ -130,12 +141,16 @@ class AgentService:
         except Exception as exc:
             with self._lock:
                 if self._task and self._task["task_id"] == task_id:
-                    # Do not expose provider request headers or API key values.
                     self._task.update(
                         status="failed", updated_at=datetime.now(timezone.utc).isoformat(),
                         reason=f"{type(exc).__name__}: {str(exc)[:300]}",
+                        session_state=session.state.value,
                     )
-
+        finally:
+            with self._lock:
+                self._loop = None
+                self._session = None
+            loop.close()
     def _public_task(self) -> dict[str, Any]:
         if not self._task:
             return {"status": "idle"}
@@ -164,3 +179,21 @@ class AgentService:
             item.decision = bool(approved)
             item.event.set()
             return {"approval_id": approval_id, "decision": "approved" if approved else "denied"}
+
+    def control(self, action: str) -> dict[str, Any]:
+        if action not in {"pause", "resume", "cancel"}:
+            raise ValueError("Action must be pause, resume or cancel.")
+        with self._lock:
+            loop, session = self._loop, self._session
+            task = self._task
+            if loop is None or session is None or not task or task["status"] != "running":
+                raise RuntimeError("No active agent task.")
+            coroutine = {"pause": session.pause, "resume": session.resume,
+                         "cancel": session.cancel}[action]()
+            future = asyncio.run_coroutine_threadsafe(coroutine, loop)
+        future.result(timeout=5)
+        with self._lock:
+            if self._task:
+                self._task["session_state"] = session.state.value
+                self._task["updated_at"] = datetime.now(timezone.utc).isoformat()
+            return {"status": "ok", "action": action, "session_state": session.state.value}
