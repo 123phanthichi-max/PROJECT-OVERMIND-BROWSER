@@ -4,6 +4,7 @@ import pytest
 from overmind_browser.llm import (
     Capability, LLMRequest, LLMResponse, ModelRouter, OpenAICompatibleAdapter,
     ProviderCapabilities, ProviderError, ProviderRoute, ToolDefinition, ImageInput,
+    router_from_env,
 )
 from overmind_browser.llm.adapters import AnthropicAdapter, GeminiAdapter
 
@@ -55,6 +56,16 @@ def test_router_refuses_provider_without_tool_calling():
     with pytest.raises(ProviderError, match="no configured route"):
         router.generate(request)
 
+def test_route_capabilities_can_narrow_a_provider_model():
+    provider = FakeProvider("vendor", {Capability.TEXT, Capability.VISION, Capability.TOOL_CALLING})
+    route = ProviderRoute(provider, "text-only-model",
+        capabilities=ProviderCapabilities(frozenset({Capability.TEXT})))
+    router = ModelRouter([route])
+    request = LLMRequest("x", ({"role": "user", "content": "inspect"},),
+                         images=(ImageInput(b"png"),))
+    with pytest.raises(ProviderError, match="no configured route"):
+        router.generate(request)
+
 def test_openai_compatible_adapter_normalizes_tool_calls(monkeypatch):
     from overmind_browser.llm import adapters
     def fake_post(provider, url, headers, payload, timeout):
@@ -76,3 +87,31 @@ def test_openai_compatible_adapter_normalizes_tool_calls(monkeypatch):
 def test_native_adapters_advertise_vision_and_tool_calling():
     assert Capability.VISION in AnthropicAdapter(api_key="x").capabilities.features
     assert Capability.TOOL_CALLING in GeminiAdapter(api_key="x").capabilities.features
+
+def test_env_loader_builds_multiple_providers_without_serializing_secrets(monkeypatch):
+    monkeypatch.setenv("OPENAI_TEST_KEY", "do-not-log-this")
+    monkeypatch.setenv("GEMINI_TEST_KEY", "also-secret")
+    monkeypatch.setenv("OVERMIND_LLM_ROUTES", json.dumps([
+        {"provider": "openai_compatible", "name": "openai", "model": "model-a",
+         "api_key_env": "OPENAI_TEST_KEY", "base_url": "https://api.openai.com/v1",
+         "capabilities": ["text", "tool_calling"], "priority": 1},
+        {"provider": "gemini", "name": "gemini", "model": "gemini-model",
+         "api_key_env": "GEMINI_TEST_KEY", "capabilities": ["text", "vision", "tool_calling"],
+         "priority": 2}
+    ]))
+    router = router_from_env()
+    assert len(router.routes) == 2
+    assert router.routes[0].model == "model-a"
+    assert router.routes[1].provider.name == "gemini"
+    assert "do-not-log-this" not in repr(router.routes)
+
+def test_env_loader_fails_closed_for_missing_keys_and_http_endpoints(monkeypatch):
+    monkeypatch.setenv("OVERMIND_LLM_ROUTES", json.dumps([{
+        "provider": "openai_compatible", "name": "x", "model": "m",
+        "api_key_env": "MISSING_KEY", "base_url": "http://api.example/v1"
+    }]))
+    with pytest.raises(ValueError, match="Missing API key"):
+        router_from_env()
+    monkeypatch.setenv("MISSING_KEY", "secret")
+    with pytest.raises(ValueError, match="HTTPS"):
+        router_from_env()
