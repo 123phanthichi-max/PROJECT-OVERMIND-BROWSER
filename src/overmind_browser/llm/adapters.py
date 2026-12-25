@@ -1,0 +1,191 @@
+"""Native and OpenAI-compatible provider adapters."""
+from __future__ import annotations
+import base64
+import json
+from typing import Any
+from urllib.parse import quote
+from .http import post_json
+from .types import (Capability, LLMRequest, LLMResponse, ProviderCapabilities,
+                    ProviderError, ToolCall, ToolDefinition)
+
+def _openai_tools(tools: tuple[ToolDefinition, ...]) -> list[dict[str, Any]]:
+    return [{"type": "function", "function": {"name": t.name, "description": t.description,
+             "parameters": dict(t.parameters)}} for t in tools]
+
+def _openai_messages(request: LLMRequest) -> list[dict[str, Any]]:
+    messages = [dict(m) for m in request.messages]
+    if request.images:
+        index = next((i for i in range(len(messages)-1, -1, -1)
+                      if messages[i].get("role") == "user"), None)
+        if index is None:
+            raise ValueError("Images require a user message.")
+        current = messages[index].get("content", "")
+        parts = [{"type": "text", "text": current}] if isinstance(current, str) else list(current)
+        for image in request.images:
+            encoded = base64.b64encode(image.data).decode("ascii")
+            parts.append({"type": "image_url", "image_url": {
+                "url": f"data:{image.mime_type};base64,{encoded}"}})
+        messages[index]["content"] = parts
+    return messages
+
+class OpenAICompatibleAdapter:
+    """OpenAI Chat Completions-compatible API: OpenAI, DeepSeek, Groq, Mistral, etc."""
+    def __init__(self, *, name: str, api_key: str, base_url: str,
+                 capabilities: ProviderCapabilities | None = None,
+                 timeout: float = 60.0) -> None:
+        if not api_key:
+            raise ValueError(f"{name} API key is required.")
+        self.name, self.api_key = name, api_key
+        self.base_url, self.timeout = base_url.rstrip("/"), timeout
+        self.capabilities = capabilities or ProviderCapabilities(frozenset({
+            Capability.TEXT, Capability.TOOL_CALLING, Capability.VISION, Capability.JSON_MODE
+        }))
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        if request.images and not self.capabilities.supports(frozenset({Capability.VISION})):
+            raise ProviderError(self.name, "vision is not supported by this configured route")
+        if request.tools and not self.capabilities.supports(frozenset({Capability.TOOL_CALLING})):
+            raise ProviderError(self.name, "tool calling is not supported")
+        payload: dict[str, Any] = {"model": request.model, "messages": _openai_messages(request),
+                                   "max_tokens": request.max_tokens}
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.tools:
+            payload.update(tools=_openai_tools(request.tools), tool_choice="auto")
+        if request.response_format == "json":
+            if not self.capabilities.supports(frozenset({Capability.JSON_MODE})):
+                raise ProviderError(self.name, "JSON mode is not supported")
+            payload["response_format"] = {"type": "json_object"}
+        data = post_json(self.name, self.base_url + "/chat/completions",
+                         {"Authorization": f"Bearer {self.api_key}"}, payload, self.timeout)
+        try:
+            choice, message = data["choices"][0], data["choices"][0]["message"]
+            calls = []
+            for call in message.get("tool_calls", []):
+                fn = call["function"]
+                args = json.loads(fn.get("arguments") or "{}")
+                if not isinstance(args, dict):
+                    raise ValueError("Tool arguments must be an object.")
+                calls.append(ToolCall(str(call.get("id", "")), str(fn["name"]), args))
+            usage = data.get("usage") or {}
+            return LLMResponse(self.name, str(data.get("model", request.model)),
+                content=message.get("content") or "", tool_calls=tuple(calls),
+                finish_reason=choice.get("finish_reason"),
+                input_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
+                raw=data)
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise ProviderError(self.name, "unexpected Chat Completions response") from None
+
+class AnthropicAdapter:
+    def __init__(self, *, api_key: str, base_url: str = "https://api.anthropic.com",
+                 timeout: float = 60.0) -> None:
+        if not api_key:
+            raise ValueError("Anthropic API key is required.")
+        self.name, self.api_key = "anthropic", api_key
+        self.base_url, self.timeout = base_url.rstrip("/"), timeout
+        self.capabilities = ProviderCapabilities(frozenset({
+            Capability.TEXT, Capability.VISION, Capability.TOOL_CALLING
+        }))
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        messages = [dict(m) for m in request.messages if m.get("role") != "system"]
+        system = next((str(m.get("content", "")) for m in request.messages
+                       if m.get("role") == "system"), None)
+        if request.images:
+            index = next((i for i in range(len(messages)-1, -1, -1)
+                          if messages[i].get("role") == "user"), None)
+            if index is None:
+                raise ValueError("Images require a user message.")
+            current = messages[index].get("content", "")
+            parts = [{"type": "text", "text": current}] if isinstance(current, str) else list(current)
+            for image in request.images:
+                parts.append({"type": "image", "source": {"type": "base64",
+                    "media_type": image.mime_type,
+                    "data": base64.b64encode(image.data).decode("ascii")}})
+            messages[index]["content"] = parts
+        payload: dict[str, Any] = {"model": request.model, "messages": messages,
+                                   "max_tokens": request.max_tokens}
+        if system:
+            payload["system"] = system
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.tools:
+            payload["tools"] = [{"name": t.name, "description": t.description,
+                                 "input_schema": dict(t.parameters)} for t in request.tools]
+        data = post_json(self.name, self.base_url + "/v1/messages",
+            {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}, payload, self.timeout)
+        try:
+            text_parts, calls = [], []
+            for block in data["content"]:
+                if block.get("type") == "text":
+                    text_parts.append(block.get("text", ""))
+                elif block.get("type") == "tool_use":
+                    calls.append(ToolCall(str(block.get("id", "")), str(block["name"]),
+                                          block.get("input") or {}))
+            usage = data.get("usage") or {}
+            return LLMResponse(self.name, str(data.get("model", request.model)),
+                content="".join(text_parts), tool_calls=tuple(calls),
+                finish_reason=data.get("stop_reason"), input_tokens=usage.get("input_tokens"),
+                output_tokens=usage.get("output_tokens"), raw=data)
+        except (KeyError, TypeError):
+            raise ProviderError(self.name, "unexpected Messages API response") from None
+
+class GeminiAdapter:
+    def __init__(self, *, api_key: str, base_url: str = "https://generativelanguage.googleapis.com",
+                 timeout: float = 60.0) -> None:
+        if not api_key:
+            raise ValueError("Gemini API key is required.")
+        self.name, self.api_key = "gemini", api_key
+        self.base_url, self.timeout = base_url.rstrip("/"), timeout
+        self.capabilities = ProviderCapabilities(frozenset({
+            Capability.TEXT, Capability.VISION, Capability.TOOL_CALLING, Capability.JSON_MODE
+        }))
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        system = next((str(m.get("content", "")) for m in request.messages
+                       if m.get("role") == "system"), None)
+        contents = []
+        last_user = next((i for i in range(len(request.messages)-1, -1, -1)
+                          if request.messages[i].get("role") == "user"), None)
+        for index, message in enumerate(request.messages):
+            role = message.get("role")
+            if role == "system":
+                continue
+            parts: list[dict[str, Any]] = [{"text": str(message.get("content", ""))}]
+            if index == last_user:
+                for image in request.images:
+                    parts.append({"inline_data": {"mime_type": image.mime_type,
+                        "data": base64.b64encode(image.data).decode("ascii")}})
+            contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
+        generation: dict[str, Any] = {"maxOutputTokens": request.max_tokens}
+        if request.temperature is not None:
+            generation["temperature"] = request.temperature
+        if request.response_format == "json":
+            generation["responseMimeType"] = "application/json"
+        payload: dict[str, Any] = {"contents": contents, "generationConfig": generation}
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        if request.tools:
+            payload["tools"] = [{"function_declarations": [{
+                "name": t.name, "description": t.description, "parameters": dict(t.parameters)
+            } for t in request.tools]}]
+        url = f"{self.base_url}/v1beta/models/{quote(request.model, safe='')}:generateContent"
+        data = post_json(self.name, url, {"x-goog-api-key": self.api_key},
+                         payload, self.timeout)
+        try:
+            candidate = data["candidates"][0]
+            text_parts, calls = [], []
+            for part in candidate["content"]["parts"]:
+                if "text" in part:
+                    text_parts.append(part["text"])
+                elif "functionCall" in part:
+                    call = part["functionCall"]
+                    calls.append(ToolCall(str(call.get("id", "")), call["name"],
+                                          call.get("args") or {}))
+            usage = data.get("usageMetadata") or {}
+            return LLMResponse(self.name, request.model, content="".join(text_parts),
+                tool_calls=tuple(calls), finish_reason=candidate.get("finishReason"),
+                input_tokens=usage.get("promptTokenCount"),
+                output_tokens=usage.get("candidatesTokenCount"), raw=data)
+        except (KeyError, IndexError, TypeError):
+            raise ProviderError(self.name, "unexpected Gemini response") from None
