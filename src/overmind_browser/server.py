@@ -11,6 +11,8 @@ from urllib.parse import parse_qs, urlparse
 PORT = int(os.environ.get("OVERMIND_PORT", "8765"))
 PAIR_CODE = os.environ.get("OVERMIND_PAIR_CODE") or secrets.token_urlsafe(8)
 SESSION_TOKEN = secrets.token_urlsafe(32)
+PAIR_LOCK = __import__("threading").Lock()
+PAIR_CODE_USED = False
 PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0e121e"><title>OVERMIND Browser</title>
@@ -42,13 +44,17 @@ refresh();</script></body></html>"""
 class Handler(BaseHTTPRequestHandler):
     server_version = "OvermindBrowser/0.2"
     def log_message(self, fmt: str, *args: object) -> None:
-        print("[overmind] " + fmt % args, flush=True)
+        # Never log request query strings: /pair carries the pairing secret.
+        print(f"[overmind] {self.command} {urlparse(self.path).path}", flush=True)
     def send_body(self, status: int, body: bytes, content_type: str,
                   headers: list[tuple[str, str]] | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
         for key, value in headers or []: self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
@@ -65,12 +71,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(HTTPStatus.OK, payload, "application/json; charset=utf-8")
             return
         if parsed.path == "/pair":
+            global PAIR_CODE_USED
             code = parse_qs(parsed.query).get("code", [""])[0]
-            if not secrets.compare_digest(code, PAIR_CODE):
-                self.send_body(HTTPStatus.UNAUTHORIZED, b"Invalid pairing code.", "text/plain; charset=utf-8")
+            with PAIR_LOCK:
+                valid = (not PAIR_CODE_USED) and secrets.compare_digest(code, PAIR_CODE)
+                if valid:
+                    PAIR_CODE_USED = True
+            if not valid:
+                self.send_body(HTTPStatus.UNAUTHORIZED, b"Invalid or already-used pairing code.",
+                               "text/plain; charset=utf-8")
                 return
-            secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
-            cookie = f"overmind_session={SESSION_TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400{secure}"
+            cookie = f"overmind_session={SESSION_TOKEN}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400"
             self.send_response(HTTPStatus.SEE_OTHER)
             self.send_header("Location", "/")
             self.send_header("Set-Cookie", cookie)
