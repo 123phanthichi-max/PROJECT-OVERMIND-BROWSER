@@ -1,0 +1,225 @@
+"""Bounded model-driven browser task orchestration.
+
+The model proposes typed tool calls; this module validates, gates, executes and
+reports each call. It never treats a completed browser command as verified success.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Mapping
+
+from .llm import Capability, LLMRequest, ModelRouter, ToolCall, ToolDefinition
+from .models import ActionReceipt, BrowserSnapshot
+from .reflex import LoopGuard
+from .session import SessionCancelled, SessionState, TaskSession
+
+Approval = Callable[[str, Mapping[str, Any]], Awaitable[bool]]
+
+
+@dataclass(frozen=True, slots=True)
+class AgentResult:
+    status: str
+    task: str
+    steps: tuple[ActionReceipt, ...] = ()
+    final_message: str = ""
+    reason: str | None = None
+    session_state: str = SessionState.READY.value
+
+
+@dataclass(frozen=True, slots=True)
+class AgentLimits:
+    max_steps: int = 12
+    max_tokens_per_turn: int = 700
+    max_model_turns: int = 16
+
+    def __post_init__(self) -> None:
+        if min(self.max_steps, self.max_tokens_per_turn, self.max_model_turns) < 1:
+            raise ValueError("Agent limits must be positive.")
+
+
+NAVIGATE = ToolDefinition(
+    "navigate", "Open an HTTP(S) URL allowed by the browser URL policy.",
+    {"type": "object", "properties": {"url": {"type": "string"}},
+     "required": ["url"], "additionalProperties": False},
+)
+CLICK = ToolDefinition(
+    "click", "Click one CSS selector on the current page.",
+    {"type": "object", "properties": {"selector": {"type": "string"}},
+     "required": ["selector"], "additionalProperties": False},
+)
+GET_PAGE_STATE = ToolDefinition(
+    "get_page_state", "Read current URL, title and page text fingerprint.",
+    {"type": "object", "properties": {}, "additionalProperties": False},
+)
+TOOLS = (NAVIGATE, CLICK, GET_PAGE_STATE)
+_TOOL_MAP = {tool.name: tool for tool in TOOLS}
+_SENSITIVE_CLICK_WORDS = (
+    "submit", "delete", "remove", "purchase", "checkout", "payment", "pay",
+    "transfer", "send", "confirm", "unsubscribe", "cancel-account", "logout",
+)
+
+
+class AgentOrchestrator:
+    """A small observe/plan/act/verify loop around the existing browser adapter."""
+
+    def __init__(
+        self, router: ModelRouter, browser: Any, *,
+        limits: AgentLimits | None = None,
+        session: TaskSession | None = None,
+        approval: Approval | None = None,
+        loop_guard: LoopGuard | None = None,
+    ) -> None:
+        self.router = router
+        self.browser = browser
+        self.limits = limits or AgentLimits()
+        self.session = session or TaskSession()
+        self.approval = approval
+        self.loop_guard = loop_guard or LoopGuard()
+
+    @staticmethod
+    def _sensitive(call: ToolCall) -> bool:
+        if call.name != "click":
+            return False
+        selector = str(call.arguments.get("selector", "")).lower()
+        return any(word in selector for word in _SENSITIVE_CLICK_WORDS)
+
+    @staticmethod
+    def _validate(call: ToolCall) -> dict[str, str]:
+        if call.name not in _TOOL_MAP:
+            raise ValueError(f"Unsupported browser tool: {call.name}")
+        args = dict(call.arguments)
+        expected = {"navigate": {"url"}, "click": {"selector"}, "get_page_state": set()}[call.name]
+        if set(args) != expected:
+            raise ValueError(f"Invalid arguments for {call.name}.")
+        if call.name in {"navigate", "click"}:
+            key = "url" if call.name == "navigate" else "selector"
+            value = args[key]
+            if not isinstance(value, str) or not value.strip() or len(value) > 2048:
+                raise ValueError(f"{key} must be a non-empty string of at most 2048 characters.")
+            return {key: value.strip()}
+        return {}
+
+    @staticmethod
+    def _snapshot_payload(snapshot: BrowserSnapshot) -> dict[str, Any]:
+        return {
+            "url": snapshot.url, "title": snapshot.title,
+            "dom_fingerprint": snapshot.dom_fingerprint,
+            "frame_count": snapshot.frame_count,
+        }
+
+    async def run(self, task: str) -> AgentResult:
+        task = task.strip()
+        if not task:
+            raise ValueError("Task cannot be empty.")
+        if self.session.state is SessionState.READY:
+            await self.session.start()
+        elif self.session.state is not SessionState.RUNNING:
+            raise RuntimeError(f"Agent session is not runnable: {self.session.state}.")
+        messages: list[Mapping[str, Any]] = [
+            {"role": "system", "content": (
+                "You are a cautious browser agent. Use only the provided tools. "
+                "Inspect page state before acting when needed. Never claim an effect "
+                "succeeded unless the tool result explicitly says verified. "
+                "Do not request purchases, payments, account deletion, or other "
+                "sensitive actions without human approval."
+            )},
+            {"role": "user", "content": (
+                f"Task: {task}\nCurrent page: " +
+                json.dumps(self._snapshot_payload(await self.browser.snapshot()))
+            )},
+        ]
+        receipts: list[ActionReceipt] = []
+        model_turns = 0
+        try:
+            while model_turns < self.limits.max_model_turns:
+                await self.session.checkpoint()
+                model_turns += 1
+                response = await asyncio.to_thread(
+                    self.router.generate,
+                    LLMRequest(
+                        model="router-selected",
+                        messages=tuple(messages),
+                        tools=TOOLS,
+                        max_tokens=self.limits.max_tokens_per_turn,
+                    ),
+                    required=frozenset({Capability.TEXT, Capability.TOOL_CALLING}),
+                )
+                if not response.tool_calls:
+                    await self.session.finish(success=True)
+                    return AgentResult(
+                        "completed", task, tuple(receipts), response.content,
+                        session_state=self.session.state.value,
+                    )
+                messages.append({
+                    "role": "assistant",
+                    "content": response.content or "",
+                    "tool_calls": [{
+                        "id": call.id, "type": "function",
+                        "function": {"name": call.name,
+                                     "arguments": json.dumps(dict(call.arguments))}
+                    } for call in response.tool_calls],
+                })
+                for call in response.tool_calls:
+                    await self.session.checkpoint()
+                    if len(receipts) >= self.limits.max_steps:
+                        await self.session.finish(success=False)
+                        return AgentResult("limit_reached", task, tuple(receipts),
+                            reason="Maximum browser action steps reached.",
+                            session_state=self.session.state.value)
+                    try:
+                        args = self._validate(call)
+                    except ValueError as exc:
+                        messages.append({"role": "tool", "tool_call_id": call.id,
+                                         "content": json.dumps({"status": "rejected", "reason": str(exc)})})
+                        continue
+
+                    if self._sensitive(call):
+                        approved = False
+                        if self.approval is not None:
+                            approved = await self.approval(call.name, args)
+                        if not approved:
+                            messages.append({"role": "tool", "tool_call_id": call.id,
+                                "content": json.dumps({"status": "approval_required",
+                                    "reason": "Human approval was not granted; no action was executed."})})
+                            continue
+
+                    if call.name == "get_page_state":
+                        snapshot = await self.browser.snapshot()
+                        messages.append({"role": "tool", "tool_call_id": call.id,
+                            "content": json.dumps({"status": "observed",
+                                "page": self._snapshot_payload(snapshot)})})
+                        continue
+
+                    before = await self.browser.snapshot()
+                    target = args.get("url", args.get("selector", ""))
+                    loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
+                    if loop.should_stop:
+                        await self.session.finish(success=False)
+                        return AgentResult("loop_stopped", task, tuple(receipts),
+                            reason=loop.reason, session_state=self.session.state.value)
+                    receipt = (await self.browser.navigate(args["url"])
+                               if call.name == "navigate"
+                               else await self.browser.click(args["selector"]))
+                    receipts.append(receipt)
+                    messages.append({"role": "tool", "tool_call_id": call.id,
+                        "content": json.dumps({
+                            "status": receipt.status.value,
+                            "action_completed": receipt.action_completed,
+                            "effect_verified": receipt.effect_verified,
+                            "reason": receipt.reason,
+                            "before": self._snapshot_payload(receipt.before) if receipt.before else None,
+                            "after": self._snapshot_payload(receipt.after) if receipt.after else None,
+                        })})
+            await self.session.finish(success=False)
+            return AgentResult("limit_reached", task, tuple(receipts),
+                reason="Maximum model turns reached.", session_state=self.session.state.value)
+        except SessionCancelled:
+            return AgentResult("cancelled", task, tuple(receipts),
+                reason="Task cancelled.", session_state=self.session.state.value)
+        except Exception as exc:
+            if self.session.state in {SessionState.RUNNING, SessionState.PAUSED}:
+                await self.session.finish(success=False)
+            return AgentResult("failed", task, tuple(receipts),
+                reason=f"{type(exc).__name__}: {exc}", session_state=self.session.state.value)
