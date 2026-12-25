@@ -18,6 +18,12 @@ This project targets failure classes observed in Playwright, Browser Use, Skyver
 | Network-idle hangs | Prefer bounded DOM-ready + targeted locator waits; never wait indefinitely for networkidle | Long-polling page |
 | Popup/tab focus drift | Active-page identity checked before and after each action | Popup opens while action is running |
 
+## Current implementation status
+
+- Implemented: atomic action/navigation budgets, repeated-action guard, URL policy for agent-issued navigation, heuristic outbound-text scan, verified navigation receipt, cooperative session pause/resume/cancel state machine, fresh frame resolution, page registry, basic failure classification.
+- Partial: browser health is currently a failure classifier and escalation recommendation; no heartbeat, automatic restart or telemetry loop yet. Page registry handles page lifecycle and fresh frame lookup, but not complete OOPIF event reconciliation.
+- Planned: network-level egress enforcement, frame attach/detach event reconciliation, browser restart manager, human-visible takeover UI, downloads/PDF artifact manager, native-select and nested-scroll fallback, CDP and vision adapters, integration tests against real Chromium.
+
 ## Release gates
 
 - Unit tests must pass on Python 3.11+.
