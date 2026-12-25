@@ -33,12 +33,12 @@ Paste the private HTTPS URL into the server field and the pairing code printed b
 - The private port token and pairing code grant access; never commit or publicly share them.
 - The pairing code is single-use. Restarting the server generates a new code and invalidates previous session cookies.
 - The authenticated dashboard can navigate to public HTTP(S) websites and request a screenshot. Local/private IP destinations are blocked by a DNS/IP guard; network-level egress filtering is still recommended because application checks are not a perfect SSRF boundary.
-- Click automation is available through the internal worker but is not yet exposed as a dashboard control.
-- The cookie is marked Secure when the gateway forwards `X-Forwarded-Proto: https`. Verify this behavior in the deployed environment before production use.
+- The authenticated dashboard exposes CSS-selector click through the browser worker. The receipt means the click command executed, not that the page-level goal succeeded.
+- The session cookie is always marked `Secure`; the Android app must connect through the private HTTPS URL, not plain HTTP.
 
 ## Endpoints
 
 - `GET /health`: health probe.
 - `POST /pair` (`application/x-www-form-urlencoded`): one-time device pairing exchange.
-- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`: authenticated browser control endpoints.
+- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`, and `POST /api/click`: authenticated browser control endpoints.
 - `GET /`: authenticated dashboard.
