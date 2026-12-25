@@ -78,6 +78,53 @@ class BrowserWorker:
                     result = dict(self._state)
                 elif not self._state["available"] or page is None:
                     raise RuntimeError(self._state["error"] or "Browser engine unavailable.")
+                elif job.name == "agent_snapshot":
+                    from hashlib import sha256
+                    from .models import BrowserSnapshot
+                    try:
+                        body = page.locator("body").inner_text(timeout=1500)
+                    except Exception:
+                        body = ""
+                    fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
+                    result = BrowserSnapshot(url=str(page.url), title=page.title(),
+                        dom_fingerprint=fingerprint, frame_count=len(page.frames))
+                elif job.name in {"agent_navigate", "agent_click"}:
+                    from .models import ActionReceipt, ActionStatus
+                    from .verification import executed_unverified, verify_navigation
+                    from hashlib import sha256
+                    def snapshot_now():
+                        try:
+                            body = page.locator("body").inner_text(timeout=1500)
+                        except Exception:
+                            body = ""
+                        fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
+                        return BrowserSnapshot(url=str(page.url), title=page.title(),
+                            dom_fingerprint=fingerprint, frame_count=len(page.frames))
+                    before = snapshot_now()
+                    try:
+                        if job.name == "agent_navigate":
+                            url = str(job.payload.get("url", ""))
+                            allowed, reason = public_http_url(url)
+                            if not allowed:
+                                raise PermissionError(reason)
+                            page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                            after = snapshot_now()
+                            result = verify_navigation(before, after, url)
+                        else:
+                            selector = str(job.payload.get("selector", ""))[:500]
+                            if not selector:
+                                raise ValueError("A CSS selector is required.")
+                            page.locator(selector).click(timeout=8000)
+                            after = snapshot_now()
+                            result = executed_unverified("click", before, after)
+                        self._state.update(url=str(page.url), title=page.title(), error="")
+                    except Exception as exc:
+                        after = snapshot_now()
+                        result = ActionReceipt(
+                            action="navigate" if job.name == "agent_navigate" else "click",
+                            status=ActionStatus.FAILED, action_completed=False,
+                            effect_verified=False, before=before, after=after,
+                            reason=f"{type(exc).__name__}: {exc}")
                 elif job.name == "navigate":
                     url = str(job.payload.get("url", ""))
                     allowed, reason = public_http_url(url)
