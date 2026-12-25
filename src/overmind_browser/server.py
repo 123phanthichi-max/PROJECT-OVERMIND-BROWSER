@@ -39,6 +39,8 @@ button{border:0;border-radius:12px;background:#69e0be;color:#0e121e;padding:12px
 <div class="row"><input id="url" type="url" placeholder="https://example.com" style="flex:1;min-width:190px;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff">
 <button onclick="navigate()">Mở trang</button></div>
 <p class="muted" id="page">Chưa mở trang nào.</p>
+<div class="row"><input id="selector" placeholder="CSS selector để click" style="flex:1;min-width:190px;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff"><button onclick="clickElement()">Click phần tử</button></div>
+<p class="muted">Click chỉ báo đã thực thi, chưa khẳng định tác vụ trên trang đã thành công.</p>
 <button onclick="shot()">Chụp màn hình</button>
 <img id="preview" style="display:none;width:100%;margin-top:14px;border-radius:12px;border:1px solid #35425c">
 </div>
@@ -50,6 +52,7 @@ document.getElementById('engine').textContent=d.browser.available?'Playwright Ch
 document.getElementById('page').textContent=d.browser.url||'Chưa mở trang nào.';
 }catch(e){document.getElementById('state').textContent='OFFLINE';document.getElementById('detail').textContent='Không lấy được trạng thái API.'}}
 async function navigate(){let url=document.getElementById('url').value;let r=await fetch('/api/navigate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});let d=await r.json();document.getElementById('page').textContent=d.url||d.error||d.status;refresh()}
+async function clickElement(){let selector=document.getElementById('selector').value;let r=await fetch('/api/click',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selector})});let d=await r.json();document.getElementById('page').textContent=d.url||d.error||d.status;refresh()}
 async function shot(){let r=await fetch('/api/screenshot');if(!r.ok){document.getElementById('page').textContent='Screenshot lỗi: '+r.status;return}let blob=await r.blob();let img=document.getElementById('preview');img.src=URL.createObjectURL(blob);img.style.display='block'}
 refresh();</script></body></html>"""
 
