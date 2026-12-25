@@ -74,7 +74,7 @@ class MainActivity : Activity() {
         card.addView(sectionTitle("KẾT NỐI INSTABOX"))
         card.addView(label("Địa chỉ HTTPS của máy chủ"))
         server = EditText(this).apply {
-            singleLine = true
+            setSingleLine(true)
             textSize = 14f
             hint = "https://<port>-<id>.instabox.tech"
             setHintTextColor(muted)
@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         card.addView(server, fieldParams())
         card.addView(label("Mã ghép nối hiển thị trong Terminal"))
         pairingCode = EditText(this).apply {
-            singleLine = true
+            setSingleLine(true)
             textSize = 16f
             letterSpacing = .12f
             hint = "Nhập mã ghép nối"
