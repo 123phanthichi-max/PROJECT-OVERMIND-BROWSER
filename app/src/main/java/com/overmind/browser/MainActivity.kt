@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var connectButton: Button
     private lateinit var setupScroll: ScrollView
+    private var pageHttpError = false
     private val ink = Color.rgb(14, 18, 30)
     private val panel = Color.rgb(25, 32, 49)
     private val accent = Color.rgb(105, 224, 190)
@@ -188,11 +189,25 @@ class MainActivity : Activity() {
         setupScroll.visibility = View.GONE
         browser.visibility = View.VISIBLE
         (browser.tag as? View)?.visibility = View.VISIBLE
+        pageHttpError = false
         browser.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 connectButton.isEnabled = true
-                status.text = "●  Đã mở phiên kết nối."
-                status.setTextColor(accent)
+                if (!pageHttpError) {
+                    status.text = "●  Đã mở phiên kết nối."
+                    status.setTextColor(accent)
+                }
+            }
+            override fun onReceivedHttpError(
+                view: WebView?, request: WebResourceRequest?,
+                errorResponse: android.webkit.WebResourceResponse?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    pageHttpError = true
+                    connectButton.isEnabled = true
+                    status.text = "●  Máy chủ từ chối kết nối. Kiểm tra mã ghép nối/private URL."
+                    status.setTextColor(Color.rgb(255, 150, 140))
+                }
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?,
                                          error: android.webkit.WebResourceError?) {
