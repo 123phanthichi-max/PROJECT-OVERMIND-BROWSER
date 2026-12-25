@@ -218,9 +218,9 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val pairUri = uri.buildUpon().appendPath("pair")
-            .appendQueryParameter("code", code).build()
-        browser.loadUrl(pairUri.toString())
+        val pairUri = uri.buildUpon().appendPath("pair").build()
+        val postBody = "code=" + android.net.Uri.encode(code)
+        browser.postUrl(pairUri.toString(), postBody.toByteArray(Charsets.UTF_8))
     }
 
     private fun sectionTitle(value: String) = TextView(this).apply {
