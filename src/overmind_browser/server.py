@@ -7,8 +7,10 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
+import re
 
 from .browser_worker import BrowserWorker
+from .agent_service import AgentService
 
 PORT = int(os.environ.get("OVERMIND_PORT", "8765"))
 PAIR_CODE = os.environ.get("OVERMIND_PAIR_CODE") or secrets.token_urlsafe(8)
@@ -16,45 +18,48 @@ SESSION_TOKEN = secrets.token_urlsafe(32)
 PAIR_LOCK = __import__("threading").Lock()
 PAIR_CODE_USED = False
 BROWSER: BrowserWorker | None = None
+AGENT: AgentService | None = None
 PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0e121e"><title>OVERMIND Browser</title>
-<style>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0e121e">
+<title>OVERMIND Browser</title><style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0e121e;color:#edf4ff}
-*{box-sizing:border-box}body{margin:0;padding:24px;max-width:920px;margin:auto}
+*{box-sizing:border-box}body{margin:0;padding:20px;max-width:980px;margin:auto}
 .brand{color:#69e0be;font-weight:800;letter-spacing:.15em;font-size:12px}
-h1{font-size:32px;margin:12px 0 4px}.muted{color:#a6b3c9}
+h1{font-size:30px;margin:12px 0 4px}.muted{color:#a6b3c9}
 .card{background:#192031;border:1px solid #2b3852;border-radius:18px;padding:18px;margin:16px 0}
-.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pill{border-radius:30px;background:#153b35;color:#8df0d2;padding:7px 12px;font-size:12px}
-button{border:0;border-radius:12px;background:#69e0be;color:#0e121e;padding:12px 16px;font-weight:800}
+button{border:0;border-radius:12px;background:#69e0be;color:#0e121e;padding:12px 16px;font-weight:800;cursor:pointer}
+button.secondary{background:#35425c;color:#fff}button.danger{background:#a94c50;color:#fff}
+input,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff;margin:8px 0}
+textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101827;padding:12px;border-radius:10px;color:#c9d6eb}
+.approval{border:1px solid #826c3c;border-radius:12px;padding:12px;margin:10px 0}
 </style></head><body><div class="brand">◈ OVERMIND / REMOTE BROWSER</div>
-<h1>Browser Control</h1><div class="muted">Bảng điều khiển máy chủ InstaBox</div>
-<div class="card"><div class="row"><strong>Trạng thái máy chủ</strong>
-<span class="pill" id="state">Đang kiểm tra…</span></div>
-<p class="muted" id="detail">Đang lấy thông tin hệ thống.</p>
-<button onclick="refresh()">Làm mới trạng thái</button></div>
-<div class="card"><strong>Browser Engine</strong>
-<p class="muted" id="engine">Đang kiểm tra engine…</p>
-<div class="row"><input id="url" type="url" placeholder="https://example.com" style="flex:1;min-width:190px;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff">
-<button onclick="navigate()">Mở trang</button></div>
+<h1>Browser Control</h1><div class="muted">Điều khiển browser từ Android, engine chạy trên InstaBox.</div>
+<div class="card"><div class="row"><strong>Trạng thái máy chủ</strong><span class="pill" id="state">Đang kiểm tra…</span></div>
+<p class="muted" id="detail">Đang lấy thông tin hệ thống.</p><button onclick="refresh()">Làm mới trạng thái</button></div>
+<div class="card"><strong>Browser Engine</strong><p class="muted" id="engine">Đang kiểm tra engine…</p>
+<div class="row"><input id="url" type="url" placeholder="https://example.com" style="flex:1;min-width:190px"><button onclick="navigate()">Mở trang</button></div>
 <p class="muted" id="page">Chưa mở trang nào.</p>
-<div class="row"><input id="selector" placeholder="CSS selector để click" style="flex:1;min-width:190px;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff"><button onclick="clickElement()">Click phần tử</button></div>
-<p class="muted">Click chỉ báo đã thực thi, chưa khẳng định tác vụ trên trang đã thành công.</p>
-<button onclick="shot()">Chụp màn hình</button>
-<img id="preview" style="display:none;width:100%;margin-top:14px;border-radius:12px;border:1px solid #35425c">
-</div>
+<div class="row"><input id="selector" placeholder="CSS selector để click" style="flex:1;min-width:190px"><button onclick="clickElement()">Click phần tử</button></div>
+<p class="muted">Click thủ công chỉ xác nhận lệnh đã chạy, không khẳng định mục tiêu đã đạt.</p>
+<button onclick="shot()">Chụp màn hình</button><img id="preview" style="display:none;width:100%;margin-top:14px;border-radius:12px"></div>
+<div class="card"><strong>AI Agent</strong><p class="muted">Giao nhiệm vụ bằng ngôn ngữ tự nhiên. Model API được cấu hình bằng biến môi trường trên máy chủ, không nhập API key vào trình duyệt.</p>
+<textarea id="task" maxlength="4000" placeholder="Ví dụ: Mở example.com và kiểm tra tiêu đề trang."></textarea>
+<div class="row"><button id="run" onclick="runTask()">Chạy nhiệm vụ</button><button class="secondary" onclick="agentRefresh()">Cập nhật tiến độ</button></div>
+<p class="muted" id="agentState">Chưa có nhiệm vụ.</p><pre id="agentOutput">Agent đang chờ.</pre>
+<div id="approvals"></div></div>
 <script>
-async function refresh(){try{let r=await fetch('/api/status',{cache:'no-store'});let d=await r.json();
-document.getElementById('state').textContent=d.authenticated?'PAIRED':'CHECK';
-document.getElementById('detail').textContent='Server online · '+(d.browser.available?'Browser ready':'Browser unavailable');
-document.getElementById('engine').textContent=d.browser.available?'Playwright Chromium sẵn sàng':'Engine chưa sẵn sàng: '+d.browser.error;
-document.getElementById('page').textContent=d.browser.url||'Chưa mở trang nào.';
-}catch(e){document.getElementById('state').textContent='OFFLINE';document.getElementById('detail').textContent='Không lấy được trạng thái API.'}}
-async function navigate(){let url=document.getElementById('url').value;let r=await fetch('/api/navigate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});let d=await r.json();document.getElementById('page').textContent=d.url||d.error||d.status;refresh()}
-async function clickElement(){let selector=document.getElementById('selector').value;let r=await fetch('/api/click',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selector})});let d=await r.json();document.getElementById('page').textContent=d.url||d.error||d.status;refresh()}
-async function shot(){let r=await fetch('/api/screenshot');if(!r.ok){document.getElementById('page').textContent='Screenshot lỗi: '+r.status;return}let blob=await r.blob();let img=document.getElementById('preview');img.src=URL.createObjectURL(blob);img.style.display='block'}
-refresh();</script></body></html>"""
+async function api(path,options={}){let r=await fetch(path,{cache:'no-store',...options});let d=await r.json().catch(()=>({error:'Phản hồi máy chủ không hợp lệ.'}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d}
+async function refresh(){try{let d=await api('/api/status');document.getElementById('state').textContent='PAIRED';document.getElementById('detail').textContent='Server online · '+(d.browser.available?'Browser ready':'Browser unavailable');document.getElementById('engine').textContent=d.browser.available?'Playwright Chromium sẵn sàng':'Engine chưa sẵn sàng: '+d.browser.error;document.getElementById('page').textContent=d.browser.url||'Chưa mở trang nào.'}catch(e){document.getElementById('state').textContent='OFFLINE';document.getElementById('detail').textContent=e.message}}
+async function navigate(){try{let d=await api('/api/navigate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:document.getElementById('url').value})});document.getElementById('page').textContent=d.url||d.status||'Hoàn tất';refresh()}catch(e){document.getElementById('page').textContent=e.message}}
+async function clickElement(){try{let d=await api('/api/click',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selector:document.getElementById('selector').value})});document.getElementById('page').textContent=d.url||d.status||'Hoàn tất';refresh()}catch(e){document.getElementById('page').textContent=e.message}}
+async function shot(){try{let r=await fetch('/api/screenshot');if(!r.ok)throw Error('HTTP '+r.status);let img=document.getElementById('preview');img.src=URL.createObjectURL(await r.blob());img.style.display='block'}catch(e){document.getElementById('page').textContent=e.message}}
+async function runTask(){let task=document.getElementById('task').value.trim();if(!task)return;let b=document.getElementById('run');b.disabled=true;try{let d=await api('/api/task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task})});document.getElementById('agentState').textContent='Đã nhận nhiệm vụ · '+d.task_id;await agentRefresh()}catch(e){document.getElementById('agentState').textContent=e.message}finally{b.disabled=false}}
+async function decide(id,approved){try{await api('/api/approvals/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approved})});await agentRefresh()}catch(e){document.getElementById('agentState').textContent=e.message}}
+async function agentRefresh(){try{let d=await api('/api/agent');document.getElementById('agentState').textContent='Trạng thái: '+d.status+(d.session_state?' · '+d.session_state:'');document.getElementById('agentOutput').textContent=JSON.stringify({task:d.task,final_message:d.final_message,reason:d.reason,steps:d.steps},null,2);let box=document.getElementById('approvals');box.replaceChildren();for(let a of (d.pending_approvals||[])){let card=document.createElement('div');card.className='approval';let p=document.createElement('p');p.textContent=a.description+' · '+JSON.stringify(a.arguments);card.appendChild(p);for(let [label,value,cls] of [['Cho phép',true,''],['Từ chối',false,'danger']]){let b=document.createElement('button');b.textContent=label;b.className=cls;b.onclick=()=>decide(a.approval_id,value);card.appendChild(b)}box.appendChild(card)}}catch(e){document.getElementById('agentState').textContent=e.message}}
+refresh();agentRefresh();setInterval(agentRefresh,2500);
+</script></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "OvermindBrowser/0.2"
@@ -81,6 +86,15 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status: int, payload: dict) -> None:
         self.send_body(status, json.dumps(payload).encode(),
                        "application/json; charset=utf-8")
+
+    def api_origin_ok(self) -> bool:
+        origin = self.headers.get("Origin", "")
+        host = self.headers.get("Host", "")
+        try:
+            parsed = urlparse(origin)
+            return parsed.scheme == "https" and bool(parsed.netloc) and parsed.netloc.lower() == host.lower()
+        except ValueError:
+            return False
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -116,9 +130,6 @@ class Handler(BaseHTTPRequestHandler):
         if not self.api_origin_ok():
             self.send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request blocked."})
             return
-        if parsed.path not in {"/api/navigate", "/api/click"}:
-            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API route."})
-            return
         if "application/json" not in self.headers.get("Content-Type", ""):
             self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "JSON required."})
             return
@@ -126,19 +137,52 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("JSON object required.")
+            if parsed.path == "/api/task":
+                task = payload.get("task")
+                if not isinstance(task, str) or not task.strip() or len(task) > 4000:
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Task must be 1-4000 characters."})
+                    return
+                if BROWSER is None or AGENT is None:
+                    raise RuntimeError("Agent service is not initialized.")
+                if not BROWSER.call("status", timeout=3).get("available"):
+                    raise RuntimeError("Browser engine is unavailable.")
+                result = AGENT.start(task.strip())
+                self.send_json(HTTPStatus.ACCEPTED, result)
+                return
+            if parsed.path.startswith("/api/approvals/"):
+                approval_id = parsed.path.rsplit("/", 1)[-1]
+                approved = payload.get("approved")
+                if not isinstance(approved, bool) or not approval_id:
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "approved must be boolean."})
+                    return
+                if AGENT is None:
+                    raise RuntimeError("Agent service is not initialized.")
+                self.send_json(HTTPStatus.OK, AGENT.decide(approval_id, approved))
+                return
+            if parsed.path not in {"/api/navigate", "/api/click"}:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API route."})
+                return
             if BROWSER is None:
                 raise RuntimeError("Browser worker is not initialized.")
             result = BROWSER.call(parsed.path.rsplit("/", 1)[-1], payload)
             self.send_json(HTTPStatus.OK, result)
+        except KeyError as exc:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
         except PermissionError as exc:
             self.send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
         except Exception as exc:
-            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": f"{type(exc).__name__}: {exc}"})
+            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": f"{type(exc).__name__}: {str(exc)[:300]}"})
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             self.send_json(HTTPStatus.OK, {"status": "ok", "version": "0.3.0", "port": PORT})
+            return
+        if parsed.path == "/api/agent":
+            if not self.authenticated():
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
+                return
+            self.send_json(HTTPStatus.OK, AGENT.status() if AGENT else {"status": "unavailable"})
             return
         if parsed.path == "/api/status":
             if not self.authenticated():
@@ -178,8 +222,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     print("OVERMIND-BROWSER server starting", flush=True)
     print(f"Pairing code (enter only in your OVERMIND app): {PAIR_CODE}", flush=True)
-    global BROWSER
+    global BROWSER, AGENT
     BROWSER = BrowserWorker()
+    AGENT = AgentService(BROWSER)
     state = BROWSER.call("status", timeout=3)
     print(f"Browser engine available: {state.get('available', False)}", flush=True)
     if state.get("error"):
