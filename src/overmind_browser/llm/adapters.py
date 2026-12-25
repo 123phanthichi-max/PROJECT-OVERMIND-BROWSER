@@ -12,6 +12,104 @@ def _openai_tools(tools: tuple[ToolDefinition, ...]) -> list[dict[str, Any]]:
     return [{"type": "function", "function": {"name": t.name, "description": t.description,
              "parameters": dict(t.parameters)}} for t in tools]
 
+def _tool_arguments(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value or "{}")
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _anthropic_messages(request: LLMRequest) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
+    tool_results: list[dict[str, Any]] = []
+    for message in request.messages:
+        role = message.get("role")
+        if role == "system":
+            continue
+        if role == "tool":
+            tool_results.append({
+                "type": "tool_result",
+                "tool_use_id": str(message.get("tool_call_id", "")),
+                "content": str(message.get("content", "")),
+            })
+            continue
+        if tool_results:
+            messages.append({"role": "user", "content": tool_results})
+            tool_results = []
+        if role == "assistant" and message.get("tool_calls"):
+            blocks: list[dict[str, Any]] = []
+            if message.get("content"):
+                blocks.append({"type": "text", "text": str(message["content"])})
+            for call in message["tool_calls"]:
+                function = call.get("function", {})
+                blocks.append({
+                    "type": "tool_use", "id": str(call.get("id", "")),
+                    "name": str(function.get("name", "")),
+                    "input": _tool_arguments(function.get("arguments", {})),
+                })
+            messages.append({"role": "assistant", "content": blocks})
+        else:
+            messages.append({"role": "assistant" if role == "assistant" else "user",
+                             "content": message.get("content", "")})
+    if tool_results:
+        messages.append({"role": "user", "content": tool_results})
+    return messages
+
+
+def _gemini_contents(request: LLMRequest) -> list[dict[str, Any]]:
+    call_names: dict[str, str] = {}
+    for message in request.messages:
+        for call in message.get("tool_calls", []):
+            function = call.get("function", {})
+            call_names[str(call.get("id", ""))] = str(function.get("name", ""))
+    contents: list[dict[str, Any]] = []
+    last_user = next((i for i in range(len(request.messages) - 1, -1, -1)
+                      if request.messages[i].get("role") == "user"), None)
+    for index, message in enumerate(request.messages):
+        role = message.get("role")
+        if role == "system":
+            continue
+        if role == "tool":
+            tool_id = str(message.get("tool_call_id", ""))
+            raw = message.get("content", "")
+            try:
+                response = json.loads(raw) if isinstance(raw, str) else raw
+            except json.JSONDecodeError:
+                response = {"result": str(raw)}
+            if not isinstance(response, dict):
+                response = {"result": response}
+            contents.append({"role": "user", "parts": [{
+                "functionResponse": {
+                    "name": call_names.get(tool_id, "unknown_tool"),
+                    "response": response,
+                }
+            }]})
+            continue
+        parts: list[dict[str, Any]] = []
+        if message.get("content"):
+            parts.append({"text": str(message["content"])})
+        if role == "assistant":
+            for call in message.get("tool_calls", []):
+                function = call.get("function", {})
+                parts.append({"functionCall": {
+                    "name": str(function.get("name", "")),
+                    "args": _tool_arguments(function.get("arguments", {})),
+                }})
+        if index == last_user:
+            for image in request.images:
+                parts.append({"inline_data": {
+                    "mime_type": image.mime_type,
+                    "data": base64.b64encode(image.data).decode("ascii"),
+                }})
+        if parts:
+            contents.append({"role": "model" if role == "assistant" else "user",
+                             "parts": parts})
+    return contents
+
+
 def _openai_messages(request: LLMRequest) -> list[dict[str, Any]]:
     messages = [dict(m) for m in request.messages]
     if request.images:
@@ -90,7 +188,7 @@ class AnthropicAdapter:
     def generate(self, request: LLMRequest) -> LLMResponse:
         if request.response_format == "json":
             raise ProviderError(self.name, "JSON mode is not supported by this adapter")
-        messages = [dict(m) for m in request.messages if m.get("role") != "system"]
+        messages = _anthropic_messages(request)
         system = next((str(m.get("content", "")) for m in request.messages
                        if m.get("role") == "system"), None)
         if request.images:
@@ -146,21 +244,11 @@ class GeminiAdapter:
     def generate(self, request: LLMRequest) -> LLMResponse:
         system = next((str(m.get("content", "")) for m in request.messages
                        if m.get("role") == "system"), None)
-        contents = []
         last_user = next((i for i in range(len(request.messages)-1, -1, -1)
                           if request.messages[i].get("role") == "user"), None)
         if request.images and last_user is None:
             raise ValueError("Images require a user message.")
-        for index, message in enumerate(request.messages):
-            role = message.get("role")
-            if role == "system":
-                continue
-            parts: list[dict[str, Any]] = [{"text": str(message.get("content", ""))}]
-            if index == last_user:
-                for image in request.images:
-                    parts.append({"inline_data": {"mime_type": image.mime_type,
-                        "data": base64.b64encode(image.data).decode("ascii")}})
-            contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
+        contents = _gemini_contents(request)
         generation: dict[str, Any] = {"maxOutputTokens": request.max_tokens}
         if request.temperature is not None:
             generation["temperature"] = request.temperature
@@ -179,12 +267,12 @@ class GeminiAdapter:
         try:
             candidate = data["candidates"][0]
             text_parts, calls = [], []
-            for part in candidate["content"]["parts"]:
+            for part_index, part in enumerate(candidate["content"]["parts"]):
                 if "text" in part:
                     text_parts.append(part["text"])
                 elif "functionCall" in part:
                     call = part["functionCall"]
-                    calls.append(ToolCall(str(call.get("id", "")), call["name"],
+                    calls.append(ToolCall(str(call.get("id") or f"gemini-{part_index}"), call["name"],
                                           call.get("args") or {}))
             usage = data.get("usageMetadata") or {}
             return LLMResponse(self.name, request.model, content="".join(text_parts),
