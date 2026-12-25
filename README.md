@@ -62,6 +62,14 @@ A click currently returns `executed_unverified` unless a task-specific postcondi
 
 The matrix maps failure classes found while studying Playwright, Browser Use, Skyvern and BrowserGym to defenses and regression tests.
 
+## InstaBox Android connection
+
+The Android app now has a dark pairing screen for an InstaBox-hosted endpoint. The server prototype provides a health endpoint and a cookie-authenticated dashboard. It deliberately does not claim that browser actions work yet.
+
+Quick setup: install the project in the InstaBox machine with `python -m pip install -e .`, start it with `overmind-browser`, then publish port `8765` as a **private HTTPS port**. Use the private URL/token provided by InstaBox plus the pairing code printed by the server in the APK. Full instructions: [InstaBox setup](docs/INSTABOX_SETUP.md).
+
+The app does not need an InstaBox account API key or machine ID. Never use a public unauthenticated port for browser control, and do not share the private URL or pairing code.
+
 ## Important limitations
 
 This is an initial hardened core, **not yet a complete browser agent**. The page/frame registry, browser health monitor, CDP backend, vision/input backend, download manager, human takeover/resume, network egress enforcement and full browser integration suite are still planned.
@@ -89,4 +97,4 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 The `Android APK` workflow builds the debug APK on pushes, pull requests, and manual dispatch. Download the `overmind-browser-debug-apk` artifact from the workflow run.
 
-This first APK is a remote-dashboard shell, not yet a complete browser-control client. A compatible authenticated server dashboard/API and the mobile control protocol still need to be implemented and integration-tested. Debug APKs are unsigned for Play Store distribution.
+This first APK is a remote-dashboard shell, not yet a complete browser-control client. The current authenticated dashboard/API is a connection prototype. Browser action endpoints, screenshots/streaming, and the mobile control protocol still need to be implemented and integration-tested. Debug APKs are unsigned for Play Store distribution.
