@@ -89,7 +89,7 @@ class BrowserWorker:
                     fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
                     result = BrowserSnapshot(url=str(page.url), title=page.title(),
                         dom_fingerprint=fingerprint, frame_count=len(page.frames), page_text=body[:12000])
-                elif job.name in {"agent_navigate", "agent_click"}:
+                elif job.name in {"agent_navigate", "agent_click", "agent_type", "agent_scroll"}:
                     from .verification import executed_unverified, verify_navigation
                     from hashlib import sha256
                     def snapshot_now():
@@ -110,13 +110,44 @@ class BrowserWorker:
                             page.goto(url, wait_until="domcontentloaded", timeout=20000)
                             after = snapshot_now()
                             result = verify_navigation(before, after, url)
-                        else:
+                        elif job.name == "agent_click":
                             selector = str(job.payload.get("selector", ""))[:500]
                             if not selector:
                                 raise ValueError("A CSS selector is required.")
                             page.locator(selector).click(timeout=8000)
                             after = snapshot_now()
                             result = executed_unverified("click", before, after)
+                        elif job.name == "agent_type":
+                            selector = str(job.payload.get("selector", ""))[:500]
+                            value = str(job.payload.get("text", ""))[:4000]
+                            if not selector:
+                                raise ValueError("A CSS selector is required.")
+                            locator = page.locator(selector)
+                            metadata = locator.evaluate("""el => ({
+                                tag: el.tagName.toLowerCase(),
+                                type: (el.getAttribute('type') || '').toLowerCase(),
+                                contenteditable: el.isContentEditable,
+                                disabled: !!el.disabled,
+                                readOnly: !!el.readOnly,
+                                autocomplete: (el.getAttribute('autocomplete') || '').toLowerCase()
+                            })""")
+                            allowed_types = {"", "text", "search", "url"}
+                            if (metadata["disabled"] or metadata["readOnly"] or
+                                metadata["autocomplete"] in {"current-password", "new-password", "one-time-code"} or
+                                not (metadata["tag"] == "textarea" or metadata["contenteditable"] or
+                                     (metadata["tag"] == "input" and metadata["type"] in allowed_types))):
+                                raise PermissionError("Only enabled, ordinary text/search/URL fields can be filled.")
+                            locator.fill(value, timeout=8000)
+                            after = snapshot_now()
+                            result = executed_unverified("type_text", before, after)
+                        else:
+                            direction = job.payload.get("direction")
+                            amount = job.payload.get("amount")
+                            if direction not in {"up", "down"} or not isinstance(amount, int) or isinstance(amount, bool) or not 1 <= amount <= 1000:
+                                raise ValueError("Invalid scroll direction or amount.")
+                            page.mouse.wheel(0, amount if direction == "down" else -amount)
+                            after = snapshot_now()
+                            result = executed_unverified("scroll", before, after)
                         self._state.update(url=str(page.url), title=page.title(), error="")
                     except Exception as exc:
                         after = snapshot_now()
