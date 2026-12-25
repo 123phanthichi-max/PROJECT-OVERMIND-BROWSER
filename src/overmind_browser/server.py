@@ -162,9 +162,30 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/health":
-            payload = json.dumps({"status":"ok","version":"0.2.0","port":PORT,
-                                  "browser_engine":"not_configured"}).encode()
-            self.send_body(HTTPStatus.OK, payload, "application/json; charset=utf-8")
+            self.send_json(HTTPStatus.OK, {"status": "ok", "version": "0.3.0", "port": PORT})
+            return
+        if parsed.path == "/api/status":
+            if not self.authenticated():
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
+                return
+            try:
+                browser = BROWSER.call("status", timeout=3) if BROWSER else {
+                    "available": False, "error": "Browser worker not initialized.", "url": ""}
+            except Exception as exc:
+                browser = {"available": False, "error": str(exc), "url": ""}
+            self.send_json(HTTPStatus.OK, {"authenticated": True, "browser": browser})
+            return
+        if parsed.path == "/api/screenshot":
+            if not self.authenticated():
+                self.send_body(HTTPStatus.UNAUTHORIZED, b"Unauthorized.", "text/plain; charset=utf-8")
+                return
+            try:
+                if BROWSER is None:
+                    raise RuntimeError("Browser worker is not initialized.")
+                png = BROWSER.call("screenshot")
+                self.send_body(HTTPStatus.OK, png, "image/png")
+            except Exception as exc:
+                self.send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
             return
         if parsed.path == "/pair":
             self.send_body(HTTPStatus.METHOD_NOT_ALLOWED, b"Use POST for pairing.",
@@ -181,8 +202,17 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     print("OVERMIND-BROWSER server starting", flush=True)
     print(f"Pairing code (enter only in your OVERMIND app): {PAIR_CODE}", flush=True)
+    global BROWSER
+    BROWSER = BrowserWorker()
+    state = BROWSER.call("status", timeout=3)
+    print(f"Browser engine available: {state.get('available', False)}", flush=True)
+    if state.get("error"):
+        print(f"Browser engine note: {state['error']}", flush=True)
     print(f"Listening on 0.0.0.0:{PORT}", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    try:
+        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    finally:
+        BROWSER.close()
 
 if __name__ == "__main__":
     main()
