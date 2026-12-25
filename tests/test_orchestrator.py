@@ -23,7 +23,7 @@ class FakeRouter:
 class FakeBrowser:
     def __init__(self):
         self.calls = []
-        self.current = BrowserSnapshot("https://example.test", "Home", "state-1")
+        self.current = BrowserSnapshot("https://example.test", "Home", "state-1", page_text="Welcome to Example.")
 
     async def snapshot(self):
         return self.current
@@ -174,3 +174,16 @@ async def test_get_page_state_is_observation_not_action_receipt():
     assert result.status == "completed"
     assert result.steps == ()
     assert browser.calls == []
+
+
+@pytest.mark.asyncio
+async def test_agent_passes_observed_page_text_to_model_as_untrusted_context():
+    router = FakeRouter([
+        response(ToolCall("1", "get_page_state", {})),
+        response(content="The page says Welcome to Example."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Summarize the current page")
+    assert result.status == "completed"
+    assert "Welcome to Example." in router.requests[0].messages[1]["content"]
+    assert "Welcome to Example." in router.requests[1].messages[-1]["content"]
