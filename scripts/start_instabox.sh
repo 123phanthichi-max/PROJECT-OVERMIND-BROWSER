@@ -18,8 +18,9 @@ fi
 
 if ! .venv/bin/python -c "import playwright" >/dev/null 2>&1; then
   .venv/bin/python -m pip install -e ".[browser]"
-  .venv/bin/playwright install chromium
 fi
+# Idempotent: also repairs an interrupted or manually removed Chromium download.
+.venv/bin/playwright install chromium
 
 mkdir -p .overmind
 if pgrep -f '[o]vermind-browser' >/dev/null 2>&1; then
