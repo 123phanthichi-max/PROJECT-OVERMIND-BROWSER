@@ -11,7 +11,7 @@ from .verification import verify_navigation
 from .llm import (
     AnthropicAdapter, Capability, GeminiAdapter, ImageInput, LLMRequest, LLMResponse,
     ModelRouter, OpenAICompatibleAdapter, ProviderCapabilities, ProviderError,
-    ProviderRoute, ToolCall, ToolDefinition,
+    ProviderRoute, ToolCall, ToolDefinition, router_from_env,
 )
 
 __all__ = [
@@ -21,5 +21,5 @@ __all__ = [
     "ImageInput", "LLMRequest", "LLMResponse", "LoopGuard", "ModelRouter",
     "OpenAICompatibleAdapter", "PolicyDecision", "ProviderCapabilities", "ProviderError",
     "ProviderRoute", "ReflexDecision", "SessionCancelled", "SessionState", "TaskSession",
-    "ToolCall", "ToolDefinition", "URLPolicy", "verify_navigation",
+    "ToolCall", "ToolDefinition", "URLPolicy", "router_from_env", "verify_navigation",
 ]
