@@ -92,3 +92,17 @@ def test_dashboard_rejects_missing_session(monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+def test_api_status_requires_pairing(monkeypatch):
+    server, thread = run_server(monkeypatch)
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        conn.request("GET", "/api/status")
+        response = conn.getresponse()
+        response.read()
+        assert response.status == 401
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
