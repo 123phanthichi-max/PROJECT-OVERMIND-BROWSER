@@ -8,11 +8,18 @@ from .reflex import LoopGuard, ReflexDecision
 from .registry import BrowserRegistry, FrameDescriptor
 from .session import SessionCancelled, SessionState, TaskSession
 from .verification import verify_navigation
+from .llm import (
+    AnthropicAdapter, Capability, GeminiAdapter, ImageInput, LLMRequest, LLMResponse,
+    ModelRouter, OpenAICompatibleAdapter, ProviderCapabilities, ProviderError,
+    ProviderRoute, ToolCall, ToolDefinition,
+)
 
 __all__ = [
-    "ActionBudget", "ActionReceipt", "ActionStatus", "BrowserHealthMonitor",
-    "BrowserRegistry", "BrowserSnapshot", "BudgetExceeded", "FailureKind",
-    "FrameDescriptor", "HealthDecision", "LoopGuard", "PolicyDecision",
-    "ReflexDecision", "SessionCancelled", "SessionState", "TaskSession",
-    "URLPolicy", "verify_navigation",
+    "ActionBudget", "ActionReceipt", "ActionStatus", "AnthropicAdapter",
+    "BrowserHealthMonitor", "BrowserRegistry", "BrowserSnapshot", "BudgetExceeded",
+    "Capability", "FailureKind", "FrameDescriptor", "GeminiAdapter", "HealthDecision",
+    "ImageInput", "LLMRequest", "LLMResponse", "LoopGuard", "ModelRouter",
+    "OpenAICompatibleAdapter", "PolicyDecision", "ProviderCapabilities", "ProviderError",
+    "ProviderRoute", "ReflexDecision", "SessionCancelled", "SessionState", "TaskSession",
+    "ToolCall", "ToolDefinition", "URLPolicy", "verify_navigation",
 ]
