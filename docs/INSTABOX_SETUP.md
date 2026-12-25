@@ -4,19 +4,17 @@ This is the lowest-friction prototype path. It needs no InstaBox account API key
 
 ## 1. Start the endpoint
 
-From the repository root in the machine terminal:
+From the repository root in the machine terminal, run one command:
 
 ```sh
-python3 -m src.overmind_browser.server
+bash scripts/start_instabox.sh
 ```
 
-If the package is installed in editable mode, use `python3 -m overmind_browser.server`.
-
-Keep the process running. It prints a pairing code. Enter that code only in your OVERMIND app.
+The script creates a small virtual environment, installs this project, starts the service in the background, and prints the pairing code. The log is saved in `.overmind/server.log`. Enter the code only in your OVERMIND app.
 
 ## 2. Publish the port privately
 
-Publish TCP port `8765` as a **private HTTPS port** in InstaBox. The documented CLI shape is:
+Open the machine's Ports panel in the InstaBox dashboard and publish TCP port `8765` as a **private HTTPS port**. This dashboard flow is easiest because it avoids needing a separate CLI login. If using the CLI instead, the documented shape is:
 
 ```sh
 instabox port publish <machine> 8765 --private
@@ -33,7 +31,7 @@ Paste the private HTTPS URL into the server field and the pairing code printed b
 - The pairing code is generated at process start and is not an InstaBox account API key.
 - The app accepts remote HTTPS only.
 - The private port token and pairing code grant access; never commit or publicly share them.
-- Restarting the server generates a new pairing code and invalidates previous session cookies.
+- The pairing code is single-use. Restarting the server generates a new code and invalidates previous session cookies.
 - The current endpoint provides health and dashboard only. It does not yet execute browser actions.
 - The cookie is marked Secure when the gateway forwards `X-Forwarded-Proto: https`. Verify this behavior in the deployed environment before production use.
 
