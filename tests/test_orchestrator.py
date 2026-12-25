@@ -41,6 +41,16 @@ class FakeBrowser:
                              before=self.current, after=self.current,
                              reason="No postcondition supplied.")
 
+    async def type_text(self, selector, text):
+        self.calls.append(("type_text", selector, text))
+        return ActionReceipt("type_text", ActionStatus.EXECUTED_UNVERIFIED, True, False,
+                             before=self.current, after=self.current)
+
+    async def scroll(self, direction, amount):
+        self.calls.append(("scroll", direction, amount))
+        return ActionReceipt("scroll", ActionStatus.EXECUTED_UNVERIFIED, True, False,
+                             before=self.current, after=self.current)
+
 
 def response(*calls, content=""):
     return LLMResponse("fake", "fake-model", content=content, tool_calls=tuple(calls))
@@ -187,3 +197,41 @@ async def test_agent_passes_observed_page_text_to_model_as_untrusted_context():
     assert result.status == "completed"
     assert "Welcome to Example." in router.requests[0].messages[1]["content"]
     assert "Welcome to Example." in router.requests[1].messages[-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_agent_can_fill_normal_text_field_without_submitting():
+    router = FakeRouter([
+        response(ToolCall("1", "type_text", {"selector": "#search", "text": "weather forecast"})),
+        response(content="The search field was filled; the form was not submitted."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Enter weather forecast in the search box")
+    assert result.status == "completed"
+    assert browser.calls == [("type_text", "#search", "weather forecast")]
+    assert result.steps[0].status is ActionStatus.EXECUTED_UNVERIFIED
+
+
+@pytest.mark.asyncio
+async def test_agent_can_scroll_with_bounded_amount():
+    router = FakeRouter([
+        response(ToolCall("1", "scroll", {"direction": "down", "amount": 500})),
+        response(content="Scrolled down."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Scroll down")
+    assert result.status == "completed"
+    assert browser.calls == [("scroll", "down", 500)]
+
+
+@pytest.mark.asyncio
+async def test_sensitive_text_entry_requires_approval():
+    router = FakeRouter([
+        response(ToolCall("1", "type_text", {"selector": "input#password", "text": "secret"})),
+        response(content="Sensitive text entry was not approved."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Fill password")
+    assert result.status == "completed"
+    assert browser.calls == []
+    assert result.steps == ()
