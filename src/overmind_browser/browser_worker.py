@@ -9,6 +9,8 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from .models import ActionReceipt, ActionStatus, BrowserSnapshot
+
 
 @dataclass
 class _Job:
@@ -80,7 +82,6 @@ class BrowserWorker:
                     raise RuntimeError(self._state["error"] or "Browser engine unavailable.")
                 elif job.name == "agent_snapshot":
                     from hashlib import sha256
-                    from .models import BrowserSnapshot
                     try:
                         body = page.locator("body").inner_text(timeout=1500)
                     except Exception:
@@ -89,7 +90,6 @@ class BrowserWorker:
                     result = BrowserSnapshot(url=str(page.url), title=page.title(),
                         dom_fingerprint=fingerprint, frame_count=len(page.frames))
                 elif job.name in {"agent_navigate", "agent_click"}:
-                    from .models import ActionReceipt, ActionStatus
                     from .verification import executed_unverified, verify_navigation
                     from hashlib import sha256
                     def snapshot_now():
