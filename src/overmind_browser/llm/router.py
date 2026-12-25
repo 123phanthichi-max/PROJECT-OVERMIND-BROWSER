@@ -1,6 +1,6 @@
 """Capability-aware model routing with explicit, bounded fallback."""
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 from .types import (Capability, LLMProvider, LLMRequest, LLMResponse,
                     ProviderCapabilities, ProviderError)
@@ -11,11 +11,11 @@ class ProviderRoute:
     model: str
     priority: int = 100
     enabled: bool = True
-    capabilities: ProviderCapabilities | None = None
+    capabilities: ProviderCapabilities = field(default_factory=lambda:
+        ProviderCapabilities(frozenset({Capability.TEXT})))
 
     def supports(self, required: frozenset[Capability]) -> bool:
-        declared = self.capabilities or self.provider.capabilities
-        return declared.supports(required)
+        return self.capabilities.supports(required)
 
 class ModelRouter:
     def __init__(self, routes: Iterable[ProviderRoute], *, max_fallbacks: int = 1) -> None:
