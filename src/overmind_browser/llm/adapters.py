@@ -88,6 +88,8 @@ class AnthropicAdapter:
         }))
 
     def generate(self, request: LLMRequest) -> LLMResponse:
+        if request.response_format == "json":
+            raise ProviderError(self.name, "JSON mode is not supported by this adapter")
         messages = [dict(m) for m in request.messages if m.get("role") != "system"]
         system = next((str(m.get("content", "")) for m in request.messages
                        if m.get("role") == "system"), None)
@@ -147,6 +149,8 @@ class GeminiAdapter:
         contents = []
         last_user = next((i for i in range(len(request.messages)-1, -1, -1)
                           if request.messages[i].get("role") == "user"), None)
+        if request.images and last_user is None:
+            raise ValueError("Images require a user message.")
         for index, message in enumerate(request.messages):
             role = message.get("role")
             if role == "system":
