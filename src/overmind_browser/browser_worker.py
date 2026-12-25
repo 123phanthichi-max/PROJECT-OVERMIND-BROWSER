@@ -151,8 +151,12 @@ class BrowserWorker:
                         self._state.update(url=str(page.url), title=page.title(), error="")
                     except Exception as exc:
                         after = snapshot_now()
+                        action_name = {
+                            "agent_navigate": "navigate", "agent_click": "click",
+                            "agent_type": "type_text", "agent_scroll": "scroll",
+                        }[job.name]
                         result = ActionReceipt(
-                            action="navigate" if job.name == "agent_navigate" else "click",
+                            action=action_name,
                             status=ActionStatus.FAILED, action_completed=False,
                             effect_verified=False, before=before, after=after,
                             reason=f"{type(exc).__name__}: {exc}")
