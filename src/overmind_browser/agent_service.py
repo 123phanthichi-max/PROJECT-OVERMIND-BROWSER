@@ -1,0 +1,166 @@
+"""Background task and human-approval service for the authenticated HTTP API."""
+from __future__ import annotations
+
+import asyncio
+import secrets
+import threading
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Mapping
+
+from .browser_worker import BrowserWorker
+from .llm import router_from_env
+from .models import ActionReceipt, BrowserSnapshot
+from .orchestrator import AgentOrchestrator
+
+
+def _snapshot_json(snapshot: BrowserSnapshot | None) -> dict[str, Any] | None:
+    if snapshot is None:
+        return None
+    return {
+        "url": snapshot.url, "title": snapshot.title,
+        "dom_fingerprint": snapshot.dom_fingerprint,
+        "frame_count": snapshot.frame_count,
+        "captured_at": snapshot.captured_at.isoformat(),
+    }
+
+
+def _receipt_json(receipt: ActionReceipt) -> dict[str, Any]:
+    return {
+        "action": receipt.action, "status": receipt.status.value,
+        "action_completed": receipt.action_completed,
+        "effect_verified": receipt.effect_verified,
+        "reason": receipt.reason, "before": _snapshot_json(receipt.before),
+        "after": _snapshot_json(receipt.after), "action_id": receipt.action_id,
+    }
+
+
+class _BrowserFacade:
+    """Async orchestrator facade that keeps Playwright on its owner thread."""
+
+    def __init__(self, worker: BrowserWorker) -> None:
+        self.worker = worker
+
+    async def snapshot(self) -> BrowserSnapshot:
+        return await asyncio.to_thread(self.worker.call, "agent_snapshot", timeout=8)
+
+    async def navigate(self, url: str) -> ActionReceipt:
+        return await asyncio.to_thread(
+            self.worker.call, "agent_navigate", {"url": url}, timeout=25
+        )
+
+    async def click(self, selector: str) -> ActionReceipt:
+        return await asyncio.to_thread(
+            self.worker.call, "agent_click", {"selector": selector}, timeout=12
+        )
+
+
+@dataclass
+class _Approval:
+    approval_id: str
+    task_id: str
+    action: str
+    arguments: dict[str, Any]
+    description: str
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    event: threading.Event = field(default_factory=threading.Event)
+    decision: bool | None = None
+
+
+class AgentService:
+    """Runs one task at a time and exposes explicit approval decisions."""
+
+    def __init__(self, browser: BrowserWorker, *, approval_timeout: int = 120) -> None:
+        self.browser = browser
+        self.approval_timeout = approval_timeout
+        self._lock = threading.RLock()
+        self._task: dict[str, Any] | None = None
+        self._thread: threading.Thread | None = None
+        self._approvals: dict[str, _Approval] = {}
+
+    def start(self, task: str) -> dict[str, Any]:
+        with self._lock:
+            if self._task and self._task["status"] == "running":
+                raise RuntimeError("An agent task is already running.")
+            task_id = secrets.token_urlsafe(12)
+            self._task = {
+                "task_id": task_id, "task": task, "status": "running",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "steps": [], "final_message": "", "reason": None,
+                "provider": None, "model": None,
+            }
+            self._thread = threading.Thread(
+                target=self._run_task, args=(task_id, task),
+                name="overmind-agent-task", daemon=True,
+            )
+            self._thread.start()
+            return self._public_task()
+
+    def _run_task(self, task_id: str, task: str) -> None:
+        try:
+            router = router_from_env()
+            facade = _BrowserFacade(self.browser)
+
+            async def request_approval(action: str, arguments: Mapping[str, Any]) -> bool:
+                approval_id = secrets.token_urlsafe(10)
+                item = _Approval(
+                    approval_id=approval_id, task_id=task_id, action=action,
+                    arguments=dict(arguments),
+                    description=f"Agent requests browser action: {action}",
+                )
+                with self._lock:
+                    self._approvals[approval_id] = item
+                approved = await asyncio.to_thread(item.event.wait, self.approval_timeout)
+                with self._lock:
+                    self._approvals.pop(approval_id, None)
+                return bool(approved and item.decision is True)
+
+            result = asyncio.run(AgentOrchestrator(
+                router, facade, approval=request_approval
+            ).run(task))
+            with self._lock:
+                if self._task and self._task["task_id"] == task_id:
+                    self._task.update(
+                        status=result.status, updated_at=datetime.now(timezone.utc).isoformat(),
+                        steps=[_receipt_json(receipt) for receipt in result.steps],
+                        final_message=result.final_message, reason=result.reason,
+                        session_state=result.session_state,
+                    )
+        except Exception as exc:
+            with self._lock:
+                if self._task and self._task["task_id"] == task_id:
+                    # Do not expose provider request headers or API key values.
+                    self._task.update(
+                        status="failed", updated_at=datetime.now(timezone.utc).isoformat(),
+                        reason=f"{type(exc).__name__}: {str(exc)[:300]}",
+                    )
+
+    def _public_task(self) -> dict[str, Any]:
+        if not self._task:
+            return {"status": "idle"}
+        return {key: value for key, value in self._task.items()}
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            task = self._public_task()
+            task["pending_approvals"] = [
+                {
+                    "approval_id": item.approval_id, "task_id": item.task_id,
+                    "action": item.action, "arguments": item.arguments,
+                    "description": item.description, "created_at": item.created_at,
+                }
+                for item in self._approvals.values()
+            ]
+            return task
+
+    def decide(self, approval_id: str, approved: bool) -> dict[str, Any]:
+        with self._lock:
+            item = self._approvals.get(approval_id)
+            if item is None:
+                raise KeyError("Approval request not found or expired.")
+            if item.event.is_set():
+                raise RuntimeError("Approval request has already been decided.")
+            item.decision = bool(approved)
+            item.event.set()
+            return {"approval_id": approval_id, "decision": "approved" if approved else "denied"}
