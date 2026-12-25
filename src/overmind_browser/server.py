@@ -8,11 +8,14 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
+from .browser_worker import BrowserWorker
+
 PORT = int(os.environ.get("OVERMIND_PORT", "8765"))
 PAIR_CODE = os.environ.get("OVERMIND_PAIR_CODE") or secrets.token_urlsafe(8)
 SESSION_TOKEN = secrets.token_urlsafe(32)
 PAIR_LOCK = __import__("threading").Lock()
 PAIR_CODE_USED = False
+BROWSER: BrowserWorker | None = None
 PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0e121e"><title>OVERMIND Browser</title>
@@ -94,6 +97,67 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", cookie)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+
+    def send_json(self, status: int, payload: dict) -> None:
+        self.send_body(status, json.dumps(payload).encode(),
+                       "application/json; charset=utf-8")
+
+    def api_origin_ok(self) -> bool:
+        origin = self.headers.get("Origin")
+        return not origin or urlparse(origin).netloc == self.headers.get("Host")
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        size = int(self.headers.get("Content-Length", "0") or "0")
+        if size > 32768:
+            self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Request too large."})
+            return
+        raw = self.rfile.read(size)
+        if parsed.path == "/pair":
+            global PAIR_CODE_USED
+            if "application/x-www-form-urlencoded" not in self.headers.get("Content-Type", ""):
+                self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Form encoding required."})
+                return
+            from urllib.parse import parse_qs
+            code = parse_qs(raw.decode("utf-8", errors="replace")).get("code", [""])[0]
+            with PAIR_LOCK:
+                valid = (not PAIR_CODE_USED) and secrets.compare_digest(code, PAIR_CODE)
+                if valid:
+                    PAIR_CODE_USED = True
+            if not valid:
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Invalid or already-used pairing code."})
+                return
+            cookie = f"overmind_session={SESSION_TOKEN}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400"
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/")
+            self.send_header("Set-Cookie", cookie)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if not self.authenticated():
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Pair this device first."})
+            return
+        if not self.api_origin_ok():
+            self.send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request blocked."})
+            return
+        if parsed.path not in {"/api/navigate", "/api/click"}:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API route."})
+            return
+        if "application/json" not in self.headers.get("Content-Type", ""):
+            self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "JSON required."})
+            return
+        try:
+            payload = json.loads(raw or b"{}")
+            if not isinstance(payload, dict):
+                raise ValueError("JSON object required.")
+            if BROWSER is None:
+                raise RuntimeError("Browser worker is not initialized.")
+            result = BROWSER.call(parsed.path.rsplit("/", 1)[-1], payload)
+            self.send_json(HTTPStatus.OK, result)
+        except PermissionError as exc:
+            self.send_json(HTTPStatus.FORBIDDEN, {"error": str(exc)})
+        except Exception as exc:
+            self.send_json(HTTPStatus.BAD_GATEWAY, {"error": f"{type(exc).__name__}: {exc}"})
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
