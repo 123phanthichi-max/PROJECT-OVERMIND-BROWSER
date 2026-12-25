@@ -35,13 +35,22 @@ button{border:0;border-radius:12px;background:#69e0be;color:#0e121e;padding:12px
 <p class="muted" id="detail">Đang lấy thông tin hệ thống.</p>
 <button onclick="refresh()">Làm mới trạng thái</button></div>
 <div class="card"><strong>Browser Engine</strong>
-<p class="muted">API đã khởi động. Playwright engine chưa được cấu hình để thực thi thao tác.</p>
-<div class="row"><span class="pill">API online</span><span class="pill">Pairing protected</span><span class="pill">HTTPS gateway</span></div></div>
+<p class="muted" id="engine">Đang kiểm tra engine…</p>
+<div class="row"><input id="url" type="url" placeholder="https://example.com" style="flex:1;min-width:190px;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff">
+<button onclick="navigate()">Mở trang</button></div>
+<p class="muted" id="page">Chưa mở trang nào.</p>
+<button onclick="shot()">Chụp màn hình</button>
+<img id="preview" style="display:none;width:100%;margin-top:14px;border-radius:12px;border:1px solid #35425c">
+</div>
 <script>
-async function refresh(){try{let r=await fetch('/health',{cache:'no-store'});let d=await r.json();
-document.getElementById('state').textContent=d.status==='ok'?'ONLINE':'CHECK';
-document.getElementById('detail').textContent='Version '+d.version+' · Port '+d.port+' · Browser engine: '+d.browser_engine;
+async function refresh(){try{let r=await fetch('/api/status',{cache:'no-store'});let d=await r.json();
+document.getElementById('state').textContent=d.authenticated?'PAIRED':'CHECK';
+document.getElementById('detail').textContent='Server online · '+(d.browser.available?'Browser ready':'Browser unavailable');
+document.getElementById('engine').textContent=d.browser.available?'Playwright Chromium sẵn sàng':'Engine chưa sẵn sàng: '+d.browser.error;
+document.getElementById('page').textContent=d.browser.url||'Chưa mở trang nào.';
 }catch(e){document.getElementById('state').textContent='OFFLINE';document.getElementById('detail').textContent='Không lấy được trạng thái API.'}}
+async function navigate(){let url=document.getElementById('url').value;let r=await fetch('/api/navigate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});let d=await r.json();document.getElementById('page').textContent=d.url||d.error||d.status;refresh()}
+async function shot(){let r=await fetch('/api/screenshot');if(!r.ok){document.getElementById('page').textContent='Screenshot lỗi: '+r.status;return}let blob=await r.blob();let img=document.getElementById('preview');img.src=URL.createObjectURL(blob);img.style.display='block'}
 refresh();</script></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
