@@ -14,7 +14,7 @@
 
 ## Agent orchestration
 
-The current orchestrator composes the provider router, page observer, strict tool validator, approval callback, browser adapter, receipt collector and loop guard. The first tool surface is intentionally narrow: navigation, CSS-selector click and page-state observation. It does not expose arbitrary code execution, shell access, uploads or downloads.
+The current orchestrator composes the provider router, page observer, strict tool validator, approval callback, browser adapter, receipt collector and loop guard. The authenticated HTTP server now starts background tasks, exposes task status, and waits for explicit approval decisions through the dashboard. The browser worker owns all Playwright calls on its dedicated thread; the async agent facade crosses that boundary through its job queue. The first tool surface is intentionally narrow: navigation, CSS-selector click and page-state observation. It does not expose arbitrary code execution, shell access, uploads or downloads.
 
 The model proposes tool calls but never executes them directly. Each call is validated against a fixed schema; sensitive-looking click selectors are held for a human approval callback. The approval callback must return true before the browser side effect begins. The selector heuristic is not a security boundary, so deployments should add a stronger action classification layer before exposing broad autonomous tasks.
 
