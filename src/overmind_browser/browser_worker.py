@@ -133,7 +133,8 @@ class BrowserWorker:
                             })""")
                             allowed_types = {"", "text", "search", "url"}
                             if (metadata["disabled"] or metadata["readOnly"] or
-                                metadata["autocomplete"] in {"current-password", "new-password", "one-time-code"} or
+                                metadata["autocomplete"] in {"current-password", "new-password", "one-time-code", "username", "email", "tel"} or
+                                metadata["autocomplete"].startswith("cc-") or
                                 not (metadata["tag"] == "textarea" or metadata["contenteditable"] or
                                      (metadata["tag"] == "input" and metadata["type"] in allowed_types))):
                                 raise PermissionError("Only enabled, ordinary text/search/URL fields can be filled.")
