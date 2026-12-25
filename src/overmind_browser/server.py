@@ -6,7 +6,7 @@ import secrets
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 PORT = int(os.environ.get("OVERMIND_PORT", "8765"))
 PAIR_CODE = os.environ.get("OVERMIND_PAIR_CODE") or secrets.token_urlsafe(8)
@@ -103,22 +103,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(HTTPStatus.OK, payload, "application/json; charset=utf-8")
             return
         if parsed.path == "/pair":
-            global PAIR_CODE_USED
-            code = parse_qs(parsed.query).get("code", [""])[0]
-            with PAIR_LOCK:
-                valid = (not PAIR_CODE_USED) and secrets.compare_digest(code, PAIR_CODE)
-                if valid:
-                    PAIR_CODE_USED = True
-            if not valid:
-                self.send_body(HTTPStatus.UNAUTHORIZED, b"Invalid or already-used pairing code.",
-                               "text/plain; charset=utf-8")
-                return
-            cookie = f"overmind_session={SESSION_TOKEN}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400"
-            self.send_response(HTTPStatus.SEE_OTHER)
-            self.send_header("Location", "/")
-            self.send_header("Set-Cookie", cookie)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
+            self.send_body(HTTPStatus.METHOD_NOT_ALLOWED, b"Use POST for pairing.",
+                           "text/plain; charset=utf-8")
             return
         if parsed.path == "/" and self.authenticated():
             self.send_body(HTTPStatus.OK, PAGE.encode(), "text/html; charset=utf-8")
