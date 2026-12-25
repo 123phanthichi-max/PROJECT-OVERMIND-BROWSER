@@ -116,3 +116,14 @@ def test_env_loader_fails_closed_for_missing_keys_and_http_endpoints(monkeypatch
     monkeypatch.setenv("MISSING_KEY", "secret")
     with pytest.raises(ValueError, match="HTTPS"):
         router_from_env()
+
+def test_env_loader_rejects_http_for_native_provider_and_skips_disabled_routes(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_TEST_KEY", "anthropic-secret")
+    monkeypatch.setenv("OVERMIND_LLM_ROUTES", json.dumps([
+        {"provider": "openai_compatible", "name": "disabled", "model": "m",
+         "api_key_env": "NOT_SET", "base_url": "https://api.example/v1", "enabled": False},
+        {"provider": "anthropic", "name": "anthropic", "model": "m",
+         "api_key_env": "ANTHROPIC_TEST_KEY", "base_url": "http://anthropic.example"}
+    ]))
+    with pytest.raises(ValueError, match="HTTPS"):
+        router_from_env()
