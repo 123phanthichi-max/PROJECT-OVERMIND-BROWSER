@@ -40,12 +40,14 @@ def test_pairing_sets_session_cookie_and_unlocks_dashboard(monkeypatch):
     server, thread = run_server(monkeypatch)
     try:
         conn = http.client.HTTPConnection("127.0.0.1", server.server_port)
-        conn.request("GET", "/pair?code=wrong-code")
+        conn.request("POST", "/pair", body="code=wrong-code",
+                     headers={"Content-Type": "application/x-www-form-urlencoded"})
         denied = conn.getresponse()
         denied.read()
         assert denied.status == 401
 
-        conn.request("GET", "/pair?code=pair-code-test")
+        conn.request("POST", "/pair", body="code=pair-code-test",
+                     headers={"Content-Type": "application/x-www-form-urlencoded"})
         paired = conn.getresponse()
         paired.read()
         assert paired.status == 303
@@ -54,7 +56,8 @@ def test_pairing_sets_session_cookie_and_unlocks_dashboard(monkeypatch):
         assert "HttpOnly" in cookie
         assert "Secure" in cookie
 
-        conn.request("GET", "/pair?code=pair-code-test")
+        conn.request("POST", "/pair", body="code=pair-code-test",
+                     headers={"Content-Type": "application/x-www-form-urlencoded"})
         reused = conn.getresponse()
         reused.read()
         assert reused.status == 401
