@@ -178,8 +178,11 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Mã ghép nối không hợp lệ", Toast.LENGTH_SHORT).show()
             return
         }
+        // Do not persist the private InstaBox URL token or pairing code.
+        // They grant access and should be re-entered when a new session is needed.
+        val safeBase = uri.buildUpon().clearQuery().fragment(null).build().toString()
         getSharedPreferences("overmind", MODE_PRIVATE).edit()
-            .putString("server_url", base).putString("pair_code", code).apply()
+            .putString("server_url", safeBase).remove("pair_code").apply()
         status.text = "●  Đang xác thực với InstaBox…"
         connectButton.isEnabled = false
         setupScroll.visibility = View.GONE
