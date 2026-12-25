@@ -130,6 +130,8 @@ def test_agent_task_endpoint_requires_pairing_and_same_origin(monkeypatch):
                     "pending_approvals": []}
         def decide(self, approval_id, approved):
             return {"approval_id": approval_id, "decision": "approved" if approved else "denied"}
+        def control(self, action):
+            return {"status": "ok", "action": action, "session_state": action}
 
     monkeypatch.setattr(app, "BROWSER", FakeBrowser())
     monkeypatch.setattr(app, "AGENT", FakeAgent())
@@ -171,6 +173,13 @@ def test_agent_task_endpoint_requires_pairing_and_same_origin(monkeypatch):
         approval = conn.getresponse()
         assert approval.status == 200
         assert json.loads(approval.read())["decision"] == "approved"
+
+        conn.request("POST", "/api/task/control", body=json.dumps({"action": "pause"}),
+                     headers={"Content-Type": "application/json", "Cookie": cookie,
+                              "Origin": f"https://127.0.0.1:{server.server_port}"})
+        control = conn.getresponse()
+        assert control.status == 200
+        assert json.loads(control.read())["action"] == "pause"
         conn.close()
     finally:
         server.shutdown()
