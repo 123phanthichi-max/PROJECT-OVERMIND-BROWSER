@@ -54,6 +54,14 @@ else:
 
 A click currently returns `executed_unverified` unless a task-specific postcondition is supplied by a higher layer. This is intentional: it prevents false success.
 
+## Agent orchestrator
+
+The provider-neutral `AgentOrchestrator` runs a bounded observe/plan/act loop using the configured `ModelRouter` and the existing Playwright adapter. It exposes only three implemented tools: `navigate`, `click`, and read-only `get_page_state`. Unknown tools and malformed arguments are rejected.
+
+The orchestrator enforces model-turn and action-step limits, cooperative pause/cancel checkpoints, and repeated action/state detection. Sensitive-looking click selectors (for example delete, payment, purchase or submit controls) require an explicit async approval callback; without one they are not executed. This selector check is a conservative heuristic, not a complete classifier.
+
+Navigation receipts may be verified against the expected URL. Click receipts remain `executed_unverified` until a task-specific postcondition is added. The model cannot promote an unverified receipt to success. The loop is a tested core module, not yet exposed as a remote HTTP task endpoint or connected to the Android screen.
+
 ## Research and design
 
 - [Upstream failure catalogue](docs/UPSTREAM_FAILURES.md)
