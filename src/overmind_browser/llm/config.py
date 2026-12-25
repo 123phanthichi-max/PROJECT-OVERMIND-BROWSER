@@ -2,7 +2,6 @@
 from __future__ import annotations
 import json
 import os
-from typing import Any
 from .adapters import AnthropicAdapter, GeminiAdapter, OpenAICompatibleAdapter
 from .router import ModelRouter, ProviderRoute
 from .types import Capability, ProviderCapabilities
@@ -28,6 +27,8 @@ def router_from_env(*, variable: str = "OVERMIND_LLM_ROUTES",
     for index, spec in enumerate(specs):
         if not isinstance(spec, dict) or set(spec) - allowed:
             raise ValueError(f"Invalid provider route at index {index}.")
+        if spec.get("enabled", True) is False:
+            continue
         try:
             kind, name = spec["provider"], spec["name"]
             model, key_env = spec["model"], spec["api_key_env"]
@@ -41,25 +42,31 @@ def router_from_env(*, variable: str = "OVERMIND_LLM_ROUTES",
             timeout = float(spec.get("timeout", 60))
             if timeout <= 0:
                 raise ValueError("timeout must be positive")
+            base_url = spec.get("base_url")
+            if base_url is not None and (
+                not isinstance(base_url, str) or not base_url.startswith("https://")
+            ):
+                raise ValueError("Provider base_url must use HTTPS")
             if kind == "openai_compatible":
-                base_url = spec.get("base_url")
-                if not isinstance(base_url, str) or not base_url.startswith("https://"):
+                if base_url is None:
                     raise ValueError("openai_compatible routes require an HTTPS base_url")
                 adapter = OpenAICompatibleAdapter(name=name, api_key=key, base_url=base_url,
                     capabilities=ProviderCapabilities(frozenset({
                         Capability.TEXT, Capability.VISION, Capability.TOOL_CALLING,
                         Capability.JSON_MODE})), timeout=timeout)
             elif kind == "anthropic":
-                adapter = AnthropicAdapter(api_key=key, base_url=spec.get(
-                    "base_url", "https://api.anthropic.com"), timeout=timeout)
+                adapter = AnthropicAdapter(api_key=key, base_url=base_url or
+                    "https://api.anthropic.com", timeout=timeout)
             elif kind == "gemini":
-                adapter = GeminiAdapter(api_key=key, base_url=spec.get(
-                    "base_url", "https://generativelanguage.googleapis.com"), timeout=timeout)
+                adapter = GeminiAdapter(api_key=key, base_url=base_url or
+                    "https://generativelanguage.googleapis.com", timeout=timeout)
             else:
                 raise ValueError(f"Unsupported provider type: {kind}")
             routes.append(ProviderRoute(adapter, model, int(spec.get("priority", 100)),
-                                        bool(spec.get("enabled", True)), caps))
+                                        True, caps))
         except (KeyError, TypeError, ValueError) as exc:
             # Error text contains config metadata only, never secret values.
             raise ValueError(f"Invalid provider route at index {index}: {exc}") from None
+    if not routes:
+        raise ValueError("No enabled provider routes are configured.")
     return ModelRouter(routes, max_fallbacks=max_fallbacks)
