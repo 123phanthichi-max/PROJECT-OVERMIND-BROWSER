@@ -12,6 +12,14 @@
 5. Governance: action budgets, URL scope, sensitive-value checks, user approval gates and audit log.
 6. Artifact store: screenshots, downloads, traces and logs stored outside conversational state.
 
+## Agent orchestration
+
+The current orchestrator composes the provider router, page observer, strict tool validator, approval callback, browser adapter, receipt collector and loop guard. The first tool surface is intentionally narrow: navigation, CSS-selector click and page-state observation. It does not expose arbitrary code execution, shell access, uploads or downloads.
+
+The model proposes tool calls but never executes them directly. Each call is validated against a fixed schema; sensitive-looking click selectors are held for a human approval callback. The approval callback must return true before the browser side effect begins. The selector heuristic is not a security boundary, so deployments should add a stronger action classification layer before exposing broad autonomous tasks.
+
+Limits apply to browser action steps and model turns. Session checkpoints support cooperative pause and cancellation. Tool results are returned to the model with the original receipt status. An unverified click remains unverified even if the model says otherwise.
+
 ## Action lifecycle
 
 proposed -> policy_checked -> budget_reserved -> executed -> observed -> verified | unverified | failed
