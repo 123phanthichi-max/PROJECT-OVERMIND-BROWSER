@@ -21,6 +21,7 @@ class BrowserSnapshot:
     active_tab_id: str | None = None
     frame_count: int = 0
     captured_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    page_text: str = ""
 
 @dataclass(frozen=True, slots=True)
 class ActionReceipt:
