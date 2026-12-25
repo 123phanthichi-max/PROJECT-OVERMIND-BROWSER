@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_origin_ok(self) -> bool:
         origin = self.headers.get("Origin")
-        return not origin or urlparse(origin).netloc == self.headers.get("Host")
+        return bool(origin) and urlparse(origin).netloc == self.headers.get("Host")
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
