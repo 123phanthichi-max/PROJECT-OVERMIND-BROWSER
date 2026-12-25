@@ -93,7 +93,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(dp(12), 0, dp(12), 0)
             background = rounded(Color.rgb(36, 45, 65), 12)
-            setText(prefs.getString("pair_code", ""))
+            setText("")
         }
         card.addView(pairingCode, fieldParams())
         connectButton = Button(this).apply {
@@ -203,7 +203,9 @@ class MainActivity : Activity() {
                 }
             }
         }
-        browser.loadUrl("$base/pair?code=${android.net.Uri.encode(code)}")
+        val pairUri = uri.buildUpon().appendPath("pair")
+            .appendQueryParameter("code", code).build()
+        browser.loadUrl(pairUri.toString())
     }
 
     private fun sectionTitle(value: String) = TextView(this).apply {
