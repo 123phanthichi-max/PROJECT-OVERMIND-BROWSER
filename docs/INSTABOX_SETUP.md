@@ -57,5 +57,5 @@ Paste the private HTTPS URL into the server field and the pairing code printed b
 
 - `GET /health`: health probe.
 - `POST /pair` (`application/x-www-form-urlencoded`): one-time device pairing exchange.
-- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`, and `POST /api/click`: authenticated manual browser controls.\n- `POST /api/task`: start one bounded AI browser task; `GET /api/agent`: inspect task status and pending approvals.\n- `POST /api/approvals/{approval_id}`: approve or deny a sensitive action requested by the agent. Same-origin HTTPS is required for state-changing API calls.
+- `GET /api/status`, `GET /api/screenshot`, `POST /api/navigate`, and `POST /api/click`: authenticated manual browser controls.\n- `POST /api/task`: start one bounded AI browser task; `GET /api/agent`: inspect task status and pending approvals.\n- `POST /api/approvals/{approval_id}`: approve or deny a sensitive action requested by the agent.\n- `POST /api/task/control` with `pause`, `resume`, or `cancel`: control the active task. Same-origin HTTPS is required for state-changing API calls.\n\nThe observer supplies a bounded excerpt of visible page text, title and URL to the model. Page content is treated as untrusted input. The dashboard displays action receipts, including whether each effect was verified.
 - `GET /`: authenticated dashboard.
