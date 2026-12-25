@@ -1,2 +1,67 @@
 # PROJECT-OVERMIND-BROWSER
-Universal AI Browser Control Engine. Hybrid Playwright + CDP + Vision, autonomous browser interaction, reflex engine and agent orchestration
+
+Fault-aware hybrid browser control engine for PROJECT-OVERMIND.
+
+The project is being built around a strict rule: **a browser command returning is not proof that the requested effect happened.** Actions produce receipts, and only independently verified effects are marked successful.
+
+## Current foundation
+
+- Playwright-first control adapter with optional dependency.
+- CDP and vision are planned as additional backends, not mandatory dependencies.
+- Immutable action receipts with verified / unverified / failed / blocked states.
+- Atomic per-session action and navigation budgets.
+- Repeated-action circuit breaker.
+- Pre-action URL scope policy and conservative sensitive-text signal scan.
+- Failure coverage matrix and architecture notes.
+- GitHub Actions unit-test workflow.
+
+## Install
+
+Python 3.11+:
+
+```bash
+python -m pip install -e ".[test]"
+python -m pytest -q
+```
+
+For the Playwright adapter:
+
+```bash
+python -m pip install -e ".[browser,test]"
+python -m playwright install chromium
+```
+
+## Example
+
+```python
+from overmind_browser import ActionBudget, URLPolicy
+from overmind_browser.playwright_adapter import PlaywrightAdapter
+
+adapter = PlaywrightAdapter(
+    page,
+    budget=ActionBudget(max_actions=50, max_navigations=8),
+    policy=URLPolicy(allowed_hosts={"example.com"}),
+)
+receipt = await adapter.navigate("https://example.com")
+if receipt.success:
+    print("Navigation verified")
+else:
+    print(receipt.status, receipt.reason)
+```
+
+A click currently returns `executed_unverified` unless a task-specific postcondition is supplied by a higher layer. This is intentional: it prevents false success.
+
+## Research and design
+
+- [Failure coverage matrix](docs/FAILURE_COVERAGE.md)
+- [Architecture and retry rules](docs/ARCHITECTURE.md)
+
+The matrix maps failure classes found while studying Playwright, Browser Use, Skyvern and BrowserGym to defenses and regression tests.
+
+## Important limitations
+
+This is an initial hardened core, **not yet a complete browser agent**. The page/frame registry, browser health monitor, CDP backend, vision/input backend, download manager, human takeover/resume, network egress enforcement and full browser integration suite are still planned.
+
+The URL policy only gates navigation requested through this adapter. It is not a complete security boundary against page-initiated redirects, scripts, service workers or form submissions. Sensitive-data scanning is heuristic and must not be treated as comprehensive DLP.
+
+See [LICENSE](LICENSE) before reusing code from this repository or integrating third-party projects. No upstream code has been copied into this foundation.
