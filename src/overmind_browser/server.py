@@ -149,6 +149,13 @@ class Handler(BaseHTTPRequestHandler):
                 result = AGENT.start(task.strip())
                 self.send_json(HTTPStatus.ACCEPTED, result)
                 return
+            if parsed.path == "/api/task/control":
+                action = payload.get("action")
+                if not isinstance(action, str) or AGENT is None:
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "A task control action is required."})
+                    return
+                self.send_json(HTTPStatus.OK, AGENT.control(action))
+                return
             if parsed.path.startswith("/api/approvals/"):
                 approval_id = parsed.path.rsplit("/", 1)[-1]
                 approved = payload.get("approved")
