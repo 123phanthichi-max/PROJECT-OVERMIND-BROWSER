@@ -25,7 +25,7 @@ class PlaywrightAdapter:
         frames = getattr(self.page, "frames", [])
         return BrowserSnapshot(
             url=str(self.page.url), title=await self.page.title(),
-            dom_fingerprint=fingerprint, frame_count=len(frames),
+            dom_fingerprint=fingerprint, frame_count=len(frames), page_text=body[:12000],
         )
 
     async def navigate(self, url: str, *, timeout_ms: int = 15000) -> ActionReceipt:
