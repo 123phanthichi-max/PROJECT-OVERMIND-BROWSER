@@ -64,7 +64,7 @@ The matrix maps failure classes found while studying Playwright, Browser Use, Sk
 
 ## InstaBox Android connection
 
-The Android app has a dark pairing screen for an InstaBox-hosted endpoint. The authenticated dashboard now exposes Playwright Chromium navigation and screenshot capture through a dedicated worker thread. Browser click is available through the authenticated API but is not yet exposed as a dashboard control.
+The Android app has a dark pairing screen for an InstaBox-hosted endpoint. The authenticated dashboard exposes Playwright Chromium navigation, CSS-selector click and screenshot capture through a dedicated worker thread. Click receipts indicate command execution, not verified completion of the user's page-level goal.
 
 Quick setup: run `bash scripts/start_instabox.sh` in the InstaBox machine terminal. It installs the browser extra and Chromium on first start, then starts the server and prints a one-time pairing code. Publish port `8765` as a **private HTTPS port** and enter its URL plus the code in the APK. Full instructions: [InstaBox setup](docs/INSTABOX_SETUP.md).
 
@@ -72,7 +72,7 @@ The app does not need an InstaBox account API key or machine ID. Never use a pub
 
 ## Important limitations
 
-This is an initial hardened core, **not yet a complete browser agent**. The page/frame registry, browser health monitor, CDP backend, vision/input backend, download manager, human takeover/resume, network egress enforcement and full browser integration suite are still planned.
+This is an initial hardened core, **not yet a complete browser agent**. The page/frame registry and health monitor are currently foundational components; automatic browser heartbeat/restart, CDP backend, vision/input backend, download manager, human takeover/resume, host-level network egress enforcement and full browser integration suite remain planned.
 
 The Playwright worker blocks local/private IP destinations with a DNS/IP guard on navigation and requests. This is defense in depth, not a complete network egress boundary: DNS rebinding and environment-specific network paths still require host/network firewall controls. Sensitive-data scanning is heuristic and must not be treated as comprehensive DLP.
 
@@ -97,4 +97,4 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 The `Android APK` workflow builds the debug APK on pushes, pull requests, and manual dispatch. Download the `overmind-browser-debug-apk` artifact from the workflow run.
 
-This first APK is a remote-dashboard shell, not yet a complete browser-control client. The authenticated dashboard can navigate and capture a browser screenshot. A native live-streaming surface, richer action verification, and end-to-end tests on a real InstaBox machine are still outstanding. Debug APKs are unsigned for Play Store distribution.
+This first APK is a remote-dashboard shell, not yet a complete browser-control client. The authenticated dashboard can navigate, click a CSS selector and capture a browser screenshot. A native live screenshot/refresh surface, richer action verification, and end-to-end tests on a real InstaBox machine are still outstanding. Debug APKs are unsigned for Play Store distribution.
