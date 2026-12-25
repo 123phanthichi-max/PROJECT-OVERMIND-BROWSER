@@ -159,7 +159,9 @@ class AgentService:
     def status(self) -> dict[str, Any]:
         with self._lock:
             task = self._public_task()
-            if self._session is not None:\n                task["session_state"] = self._session.state.value\n            task["pending_approvals"] = [
+            if self._session is not None:
+                task["session_state"] = self._session.state.value
+            task["pending_approvals"] = [
                 {
                     "approval_id": item.approval_id, "task_id": item.task_id,
                     "action": item.action, "arguments": item.arguments,
