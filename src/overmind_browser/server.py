@@ -7,7 +7,6 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
-import re
 
 from .browser_worker import BrowserWorker
 from .agent_service import AgentService
