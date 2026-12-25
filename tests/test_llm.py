@@ -23,8 +23,11 @@ class FakeProvider:
 def test_router_selects_capable_provider_and_maps_model():
     text_only = FakeProvider("text", {Capability.TEXT})
     vision = FakeProvider("vision", {Capability.TEXT, Capability.VISION})
-    router = ModelRouter([ProviderRoute(text_only, "small", 1),
-                          ProviderRoute(vision, "vision-model", 2)])
+    router = ModelRouter([
+        ProviderRoute(text_only, "small", 1),
+        ProviderRoute(vision, "vision-model", 2,
+            capabilities=ProviderCapabilities(frozenset({Capability.TEXT, Capability.VISION}))),
+    ])
     request = LLMRequest("placeholder", ({"role": "user", "content": "inspect"},),
                          images=(ImageInput(b"png"),))
     assert router.generate(request).provider == "vision"
@@ -56,11 +59,9 @@ def test_router_refuses_provider_without_tool_calling():
     with pytest.raises(ProviderError, match="no configured route"):
         router.generate(request)
 
-def test_route_capabilities_can_narrow_a_provider_model():
+def test_route_capabilities_default_to_text_only():
     provider = FakeProvider("vendor", {Capability.TEXT, Capability.VISION, Capability.TOOL_CALLING})
-    route = ProviderRoute(provider, "text-only-model",
-        capabilities=ProviderCapabilities(frozenset({Capability.TEXT})))
-    router = ModelRouter([route])
+    router = ModelRouter([ProviderRoute(provider, "unspecified-model")])
     request = LLMRequest("x", ({"role": "user", "content": "inspect"},),
                          images=(ImageInput(b"png"),))
     with pytest.raises(ProviderError, match="no configured route"):
