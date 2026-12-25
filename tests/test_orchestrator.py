@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from overmind_browser.llm import LLMResponse, ToolCall
+from overmind_browser.models import ActionReceipt, ActionStatus, BrowserSnapshot
+from overmind_browser.orchestrator import AgentLimits, AgentOrchestrator
+from overmind_browser.session import SessionState, TaskSession
+
+
+class FakeRouter:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def generate(self, request, *, required=None):
+        self.requests.append(request)
+        return self.responses.pop(0)
+
+
+class FakeBrowser:
+    def __init__(self):
+        self.calls = []
+        self.current = BrowserSnapshot("https://example.test", "Home", "state-1")
+
+    async def snapshot(self):
+        return self.current
+
+    async def navigate(self, url):
+        self.calls.append(("navigate", url))
+        before = self.current
+        self.current = BrowserSnapshot(url, "Destination", "state-2")
+        return ActionReceipt("navigate", ActionStatus.VERIFIED, True, True,
+                             before=before, after=self.current)
+
+    async def click(self, selector):
+        self.calls.append(("click", selector))
+        return ActionReceipt("click", ActionStatus.EXECUTED_UNVERIFIED, True, False,
+                             before=self.current, after=self.current,
+                             reason="No postcondition supplied.")
+
+
+def response(*calls, content=""):
+    return LLMResponse("fake", "fake-model", content=content, tool_calls=tuple(calls))
+
+
+@pytest.mark.asyncio
+async def test_agent_runs_tool_loop_and_returns_unverified_status_honestly():
+    router = FakeRouter([
+        response(ToolCall("1", "click", {"selector": "#open"})),
+        response(content="The click command ran, but its effect is unverified."),
+    ])
+    browser = FakeBrowser()
+    agent = AgentOrchestrator(router, browser)
+    result = await agent.run("Open the details panel")
+    assert result.status == "completed"
+    assert browser.calls == [("click", "#open")]
+    assert result.steps[0].status is ActionStatus.EXECUTED_UNVERIFIED
+    assert "unverified" in result.final_message
+    assert agent.session.state is SessionState.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_agent_navigates_and_reports_verified_receipt():
+    router = FakeRouter([
+        response(ToolCall("1", "navigate", {"url": "https://example.test/docs"})),
+        response(content="The destination was verified."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Open the docs")
+    assert result.steps[0].success
+    assert browser.calls == [("navigate", "https://example.test/docs")]
+
+
+@pytest.mark.asyncio
+async def test_sensitive_click_is_not_executed_without_human_approval():
+    router = FakeRouter([
+        response(ToolCall("1", "click", {"selector": "button#delete-account"})),
+        response(content="I did not perform the sensitive action."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Delete the account")
+    assert result.status == "completed"
+    assert browser.calls == []
+    assert result.steps == ()
+
+
+@pytest.mark.asyncio
+async def test_sensitive_click_requires_and_accepts_explicit_approval():
+    seen = []
+
+    async def approve(name, args):
+        seen.append((name, dict(args)))
+        return True
+
+    router = FakeRouter([
+        response(ToolCall("1", "click", {"selector": "button#submit-payment"})),
+        response(content="The command ran; its effect remains unverified."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser, approval=approve).run("Submit payment")
+    assert seen == [("click", {"selector": "button#submit-payment"})]
+    assert browser.calls == [("click", "button#submit-payment")]
+    assert result.steps[0].status is ActionStatus.EXECUTED_UNVERIFIED
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_and_malformed_arguments_are_never_executed():
+    router = FakeRouter([
+        response(
+            ToolCall("1", "shell", {"command": "echo unsafe"}),
+            ToolCall("2", "navigate", {"url": "https://example.test", "extra": True}),
+        ),
+        response(content="No valid action was run."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Do something")
+    assert result.status == "completed"
+    assert browser.calls == []
+    assert result.steps == ()
+
+
+@pytest.mark.asyncio
+async def test_step_limit_stops_before_extra_browser_action():
+    router = FakeRouter([
+        response(ToolCall("1", "click", {"selector": "#one"}),
+                 ToolCall("2", "click", {"selector": "#two"})),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(
+        router, browser, limits=AgentLimits(max_steps=1)
+    ).run("Click two things")
+    assert result.status == "limit_reached"
+    assert browser.calls == [("click", "#one")]
+    assert result.session_state == SessionState.FAILED.value
+
+
+@pytest.mark.asyncio
+async def test_repeated_same_action_on_same_state_trips_loop_guard():
+    router = FakeRouter([
+        response(ToolCall("1", "click", {"selector": "#same"})),
+        response(ToolCall("2", "click", {"selector": "#same"})),
+        response(ToolCall("3", "click", {"selector": "#same"})),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Keep clicking")
+    assert result.status == "loop_stopped"
+    assert len(browser.calls) == 2
+    assert result.session_state == SessionState.FAILED.value
+
+
+@pytest.mark.asyncio
+async def test_cancelled_session_does_not_start_a_browser_action():
+    session = TaskSession()
+    await session.start()
+    await session.cancel()
+    router = FakeRouter([])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser, session=session).run("Navigate")
+    assert result.status == "cancelled"
+    assert browser.calls == []
+
+
+@pytest.mark.asyncio
+async def test_get_page_state_is_observation_not_action_receipt():
+    router = FakeRouter([
+        response(ToolCall("1", "get_page_state", {})),
+        response(content="I inspected the page."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Describe the page")
+    assert result.status == "completed"
+    assert result.steps == ()
+    assert browser.calls == []
