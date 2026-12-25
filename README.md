@@ -69,3 +69,24 @@ This is an initial hardened core, **not yet a complete browser agent**. The page
 The URL policy only gates navigation requested through this adapter. It is not a complete security boundary against page-initiated redirects, scripts, service workers or form submissions. Sensitive-data scanning is heuristic and must not be treated as comprehensive DLP.
 
 See [LICENSE](LICENSE) before reusing code from this repository or integrating third-party projects. No upstream code has been copied into this foundation.
+
+
+## Android APK
+
+An Android controller shell is available under `app/`. It stores a remote dashboard URL and opens it in a WebView. The browser engine itself remains on a remote host; this avoids pretending desktop Playwright can run unchanged inside an Android APK.
+
+### Build locally
+
+Requirements: JDK 17, Android SDK Platform 35, and Gradle 8.9.
+
+```bash
+gradle --no-daemon :app:assembleDebug
+```
+
+Output: `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Build with GitHub Actions
+
+The `Android APK` workflow builds the debug APK on pushes, pull requests, and manual dispatch. Download the `overmind-browser-debug-apk` artifact from the workflow run.
+
+This first APK is a remote-dashboard shell, not yet a complete browser-control client. A compatible authenticated server dashboard/API and the mobile control protocol still need to be implemented and integration-tested. Debug APKs are unsigned for Play Store distribution.
