@@ -12,6 +12,7 @@ import overmind_browser.server as app
 def run_server(monkeypatch):
     monkeypatch.setattr(app, "PAIR_CODE", "pair-code-test")
     monkeypatch.setattr(app, "SESSION_TOKEN", "session-token-test")
+    monkeypatch.setattr(app, "PAIR_CODE_USED", False)
     server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -51,6 +52,12 @@ def test_pairing_sets_session_cookie_and_unlocks_dashboard(monkeypatch):
         cookie = paired.getheader("Set-Cookie")
         assert cookie is not None
         assert "HttpOnly" in cookie
+        assert "Secure" in cookie
+
+        conn.request("GET", "/pair?code=pair-code-test")
+        reused = conn.getresponse()
+        reused.read()
+        assert reused.status == 401
 
         conn.request("GET", "/", headers={"Cookie": cookie.split(";", 1)[0]})
         dashboard = conn.getresponse()
