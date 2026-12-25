@@ -113,6 +113,9 @@ class AgentOrchestrator:
         task = task.strip()
         if not task:
             raise ValueError("Task cannot be empty.")
+        if self.session.state is SessionState.CANCELLED:
+            return AgentResult("cancelled", task, reason="Task cancelled.",
+                               session_state=self.session.state.value)
         if self.session.state is SessionState.READY:
             await self.session.start()
         elif self.session.state is not SessionState.RUNNING:
