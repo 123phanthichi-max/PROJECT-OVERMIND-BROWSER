@@ -1,0 +1,95 @@
+"""Small authenticated dashboard/API for an InstaBox-hosted OVERMIND-BROWSER."""
+from __future__ import annotations
+import json
+import os
+import secrets
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+PORT = int(os.environ.get("OVERMIND_PORT", "8765"))
+PAIR_CODE = os.environ.get("OVERMIND_PAIR_CODE") or secrets.token_urlsafe(8)
+SESSION_TOKEN = secrets.token_urlsafe(32)
+PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0e121e"><title>OVERMIND Browser</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0e121e;color:#edf4ff}
+*{box-sizing:border-box}body{margin:0;padding:24px;max-width:920px;margin:auto}
+.brand{color:#69e0be;font-weight:800;letter-spacing:.15em;font-size:12px}
+h1{font-size:32px;margin:12px 0 4px}.muted{color:#a6b3c9}
+.card{background:#192031;border:1px solid #2b3852;border-radius:18px;padding:18px;margin:16px 0}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.pill{border-radius:30px;background:#153b35;color:#8df0d2;padding:7px 12px;font-size:12px}
+button{border:0;border-radius:12px;background:#69e0be;color:#0e121e;padding:12px 16px;font-weight:800}
+</style></head><body><div class="brand">◈ OVERMIND / REMOTE BROWSER</div>
+<h1>Browser Control</h1><div class="muted">Bảng điều khiển máy chủ InstaBox</div>
+<div class="card"><div class="row"><strong>Trạng thái máy chủ</strong>
+<span class="pill" id="state">Đang kiểm tra…</span></div>
+<p class="muted" id="detail">Đang lấy thông tin hệ thống.</p>
+<button onclick="refresh()">Làm mới trạng thái</button></div>
+<div class="card"><strong>Browser Engine</strong>
+<p class="muted">API đã khởi động. Playwright engine chưa được cấu hình để thực thi thao tác.</p>
+<div class="row"><span class="pill">API online</span><span class="pill">Pairing protected</span><span class="pill">HTTPS gateway</span></div></div>
+<script>
+async function refresh(){try{let r=await fetch('/health',{cache:'no-store'});let d=await r.json();
+document.getElementById('state').textContent=d.status==='ok'?'ONLINE':'CHECK';
+document.getElementById('detail').textContent='Version '+d.version+' · Port '+d.port+' · Browser engine: '+d.browser_engine;
+}catch(e){document.getElementById('state').textContent='OFFLINE';document.getElementById('detail').textContent='Không lấy được trạng thái API.'}}
+refresh();</script></body></html>"""
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "OvermindBrowser/0.2"
+    def log_message(self, fmt: str, *args: object) -> None:
+        print("[overmind] " + fmt % args, flush=True)
+    def send_body(self, status: int, body: bytes, content_type: str,
+                  headers: list[tuple[str, str]] | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for key, value in headers or []: self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+    def authenticated(self) -> bool:
+        cookie = SimpleCookie()
+        cookie.load(self.headers.get("Cookie", ""))
+        morsel = cookie.get("overmind_session")
+        return bool(morsel and secrets.compare_digest(morsel.value, SESSION_TOKEN))
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/health":
+            payload = json.dumps({"status":"ok","version":"0.2.0","port":PORT,
+                                  "browser_engine":"not_configured"}).encode()
+            self.send_body(HTTPStatus.OK, payload, "application/json; charset=utf-8")
+            return
+        if parsed.path == "/pair":
+            code = parse_qs(parsed.query).get("code", [""])[0]
+            if not secrets.compare_digest(code, PAIR_CODE):
+                self.send_body(HTTPStatus.UNAUTHORIZED, b"Invalid pairing code.", "text/plain; charset=utf-8")
+                return
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+            cookie = f"overmind_session={SESSION_TOKEN}; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400{secure}"
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", "/")
+            self.send_header("Set-Cookie", cookie)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if parsed.path == "/" and self.authenticated():
+            self.send_body(HTTPStatus.OK, PAGE.encode(), "text/html; charset=utf-8")
+            return
+        if parsed.path == "/favicon.ico":
+            self.send_response(HTTPStatus.NO_CONTENT); self.end_headers(); return
+        self.send_body(HTTPStatus.UNAUTHORIZED, b"Pair this device at /pair first.",
+                       "text/plain; charset=utf-8")
+
+def main() -> None:
+    print("OVERMIND-BROWSER server starting", flush=True)
+    print(f"Pairing code (enter only in your OVERMIND app): {PAIR_CODE}", flush=True)
+    print(f"Listening on 0.0.0.0:{PORT}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+
+if __name__ == "__main__":
+    main()
