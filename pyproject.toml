@@ -16,7 +16,7 @@ overmind-browser = "overmind_browser.server:main"
 
 [project.optional-dependencies]
 browser = ["playwright>=1.50,<2"]
-test = ["pytest>=8.0", "pytest-asyncio>=0.24"]
+vision = ["Pillow>=10.1"]\ntest = ["pytest>=8.0", "pytest-asyncio>=0.24", "Pillow>=10.1"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
