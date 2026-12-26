@@ -246,7 +246,7 @@ class AgentOrchestrator:
     ) -> None:
         """Dispatch one opt-in reflex through the same validation and worker boundary."""
         task_intent = task.lower()
-        if not re.search(r"\\b(game|play|survive|avoid|dodge)\\b|taming\\.io", task_intent):
+        if not re.search(r"\b(game|play|survive|avoid|dodge)\b|taming\.io", task_intent):
             return
         async with self._stream_action_lock:
             if self.session.state is not SessionState.RUNNING:
