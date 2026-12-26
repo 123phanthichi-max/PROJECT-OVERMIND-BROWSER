@@ -38,8 +38,9 @@ Polling runs only while the performance tab is visible. The endpoint does not tr
 
 ## Deterministic reflex proposal layer
 
-- `VisualReflexPolicy` can propose one brief escape movement when a fresh visual state contains a high-confidence player and a nearby, high-confidence hazard.
-- It rejects stale observations (500 ms default), low-confidence geometry, manual-pause state, distant hazards, cooldown violations and proposals after the configured dispatch burst.
-- Proposals expire quickly (350 ms default), use the existing bounded `key_sequence` shape and remain suggestions only. The policy has no browser reference and cannot execute actions.
-- A future executor must re-check expiry, manual takeover, action limits and normal orchestrator/browser-worker validation immediately before dispatch. Dispatch is not proof of effect; the existing receipt and postcondition verification rules still apply.
+- `VisualReflexPolicy` proposes one brief escape movement when a fresh visual state contains a high-confidence player and nearby high-confidence hazard.
+- `AgentOrchestrator._execute_reflex_proposal` is now the bounded executor: it is enabled only for explicitly game-like task intents, checks that the task session is still running, enforces the action-step budget, revalidates the proposal with the regular `key_sequence` validator, checks the loop guard, and dispatches through the existing browser adapter while sharing the streamed-action lock.
+- The visual frame timestamp is captured before extraction; if model inference takes too long, the 500 ms freshness limit causes the proposal to be discarded rather than acting on stale geometry.
+- Manual pause, stale observations, low-confidence geometry, distant hazards, cooldown violations, and burst limits all suppress dispatch. Proposals expire after 350 ms by default.
+- Dispatch is not proof of effect. Receipts remain unverified unless the normal evaluator sees an explicitly verified postcondition. A verified result resets the reflex burst.
 - The first policy is intentionally narrow: it does not infer arbitrary goals, click entities, trust free-form visual instructions, or run a model on every frame.
