@@ -35,3 +35,12 @@ Record, separately:
 5. time from input dispatch to visible page change.
 
 Do not combine these into one vague "FPS" number. A stream can deliver many frames while the model still reacts slowly, and a fast action can occur while the display is temporarily stale.
+
+## BrowserGym startup error note
+
+The reported `AbstractBrowserTask.__init__() got an unexpected keyword argument 'start_url'` is an adapter/API mismatch, not a Playwright input-speed problem. BrowserGym's base `AbstractBrowserTask` constructor accepts a `seed`; its open-ended environment example passes the starting URL through `gym.make(..., task_kwargs={"start_url": ...})`. Do not instantiate the abstract base class with `start_url`. For a custom task, initialize the base with the seed and navigate the page in the task's `setup(page)` method. This repository's supported production path is the direct Playwright worker and does not depend on BrowserGym, so the BrowserGym-specific runner should not sit in the live input path.
+
+References:
+- BrowserGym usage example: https://github.com/ServiceNow/BrowserGym#usage
+- BrowserGym API for `AbstractBrowserTask(seed: int)`: https://browsergym.readthedocs.io/latest/core/core.html
+- Custom task lifecycle and `setup(page)`: https://browsergym.readthedocs.io/latest/examples/create_custom_task.html
