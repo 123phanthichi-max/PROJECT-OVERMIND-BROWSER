@@ -106,6 +106,47 @@ def test_env_loader_builds_multiple_providers_without_serializing_secrets(monkey
     assert router.routes[1].provider.name == "gemini"
     assert "do-not-log-this" not in repr(router.routes)
 
+def test_local_openai_adapter_omits_auth_header(monkeypatch):
+    from overmind_browser.llm import adapters
+    seen = {}
+    def fake_post(provider, url, headers, payload, timeout):
+        seen.update(headers)
+        return {"model": "local", "choices": [{"finish_reason": "stop",
+            "message": {"content": "ready"}}]}
+    monkeypatch.setattr(adapters, "post_json", fake_post)
+    adapter = OpenAICompatibleAdapter(name="ollama", api_key=None,
+        base_url="http://127.0.0.1:11434/v1")
+    response = adapter.generate(LLMRequest("qwen", ({"role": "user", "content": "ping"},)))
+    assert response.content == "ready"
+    assert "Authorization" not in seen
+
+
+def test_keyless_openai_adapter_rejects_non_loopback_urls():
+    with pytest.raises(ValueError, match="loopback"):
+        OpenAICompatibleAdapter(name="unsafe", api_key=None,
+            base_url="http://192.168.1.20:11434/v1")
+    with pytest.raises(ValueError, match="loopback"):
+        OpenAICompatibleAdapter(name="unsafe", api_key=None,
+            base_url="https://example.com/v1")
+
+
+def test_local_route_config_needs_no_key_and_is_loopback_only(monkeypatch):
+    monkeypatch.setenv("OVERMIND_LLM_ROUTES", json.dumps([{
+        "provider": "local_openai_compatible", "name": "ollama",
+        "model": "qwen2.5:3b", "base_url": "http://localhost:11434/v1",
+        "capabilities": ["text", "vision", "tool_calling"]
+    }]))
+    router = router_from_env()
+    assert len(router.routes) == 1
+    assert router.routes[0].provider.api_key is None
+    monkeypatch.setenv("OVERMIND_LLM_ROUTES", json.dumps([{
+        "provider": "local_openai_compatible", "name": "unsafe",
+        "model": "m", "base_url": "http://192.168.0.10:11434/v1"
+    }]))
+    with pytest.raises(ValueError, match="loopback"):
+        router_from_env()
+
+
 def test_env_loader_fails_closed_for_missing_keys_and_http_endpoints(monkeypatch):
     monkeypatch.setenv("OVERMIND_LLM_ROUTES", json.dumps([{
         "provider": "openai_compatible", "name": "x", "model": "m",
