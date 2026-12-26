@@ -81,6 +81,11 @@ class _BrowserFacade:
     async def key_up(self, key: str) -> ActionReceipt:
         return await asyncio.to_thread(self.worker.call, "agent_key_up", {"key": key}, timeout=8)
 
+    async def key_sequence(self, steps: list[dict[str, Any]]) -> ActionReceipt:
+        return await asyncio.to_thread(
+            self.worker.call, "agent_key_sequence", {"steps": steps}, timeout=12
+        )
+
 
 @dataclass
 class _Approval:
