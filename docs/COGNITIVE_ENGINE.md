@@ -7,6 +7,7 @@ This branch adds a provider-neutral foundation for the next OVERMIND browser-age
 - `PerformanceMonitor`: thread-safe counters, bounded latency samples, percentiles and token totals.
 - `VisualReactionEngine`: hashes DOM/page/frame observations and emits lightweight change signals. After each completed action, dispatch paths feed the resulting page snapshot into it.
 - `FramePerceptionLoop`: independently consumes fresh frames while an agent task is active, detects byte-level frame changes, and records frame/stale/error counters without waiting for a model turn. It never calls a model or executes actions.
+- `VisualStateExtractor`: on changed frames only, performs a vision-capable model call no more often than every 3 seconds and at most 6 times per task. It returns bounded JSON scene observations (entities, normalized screen coordinates, objectives, hazards and attention), not action proposals.
 - `ActionPredictor`: suggests repeated state-to-action patterns from verified history. Every suggestion explicitly requires model confirmation; nothing is auto-executed.
 - `VisualMemory`: bounded TTL event memory. It stores short summaries and fingerprints, not screenshots or raw page text, and redacts common secret-shaped values.
 - `MultiAgentCoordinator`: bounded observer/planner/critic role runner. Role outputs are proposals only and are not connected to browser execution.
@@ -20,7 +21,7 @@ Polling runs only while the performance tab is visible. The endpoint does not tr
 
 ## Current limitations
 
-- The independent loop currently detects JPEG byte changes at the browser stream's capture cadence (target 8 FPS). This is not semantic vision: it does not identify game objects, positions, health, or threats, and it does not use OCR or image embeddings. The action-triggered page observation remains a separate signal.
+- The independent loop detects JPEG byte changes at the browser stream's capture cadence (target 8 FPS); it does not itself understand objects. The separate `VisualStateExtractor` can identify visible entities and scene details, but only when a configured route advertises vision capability. Its output is model-generated, unverified and may be wrong; coordinates are approximate normalized screen positions. It is rate-limited to 3-second intervals and 6 calls per task, and does not use OCR or image embeddings locally.
 - Prediction is a conservative frequency-based hint, not an autonomous policy.
 - Multi-agent role handlers are pluggable but no extra model calls are enabled by default. This avoids multiplying token usage or creating conflicting browser actions.
 - Performance data is in-memory and resets when the server restarts.
@@ -29,6 +30,7 @@ Polling runs only while the performance tab is visible. The endpoint does not tr
 ## Safety invariants
 
 - No component in this module has a browser-control dependency.
+- Visual state is observation-only, marked unverified, and never directly executes or authorizes browser actions.
 - Predictions and multi-agent proposals are never executed by these components.
 - Existing approval gates, URL checks, action budgets and receipt semantics remain authoritative.
 - Memory is bounded by capacity and TTL and does not retain raw screenshots.
