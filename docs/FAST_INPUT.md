@@ -22,7 +22,7 @@ OVERMIND adopts the public architectural ideas (continuous observation where ava
 
 ## Current boundaries
 
-- The existing Live Browser MJPEG preview is a diagnostic view, not a WebRTC transport and not a model-side continuous video stream.
+- The existing Live Browser MJPEG preview is a diagnostic view, not a WebRTC transport and not a model-side continuous video stream. Delivery telemetry now measures the age of each frame when it reaches the server-side stream writer, tracks a rolling p95 frame-age estimate, and counts frames skipped when a slow consumer resumes at the newest available frame. This makes backpressure visible instead of disguising it as a low capture FPS.
 - The current planner still uses provider calls for complex decisions. The key sequence only batches simple, low-risk movement input.
 - Sequence output remains `executed_unverified`; a changed screenshot or DOM fingerprint alone is not proof that a task objective succeeded.
 - The browser worker remains the sole owner of Playwright. All input is serialized through its job queue. Queue-wait telemetry is recorded independently so queue contention is not mistaken for slow browser execution.
@@ -34,9 +34,7 @@ OVERMIND adopts the public architectural ideas (continuous observation where ava
 Record, separately:
 1. planner first-token and first-complete-tool latency;
 2. first action dispatch latency;
-3. browser queue wait (reported as the mean, maximum and sample count) separately from action execution time;
-4. screenshot capture time and frame age at display;
-5. time from input dispatch to visible page change.
+3. browser queue wait (reported as the mean, maximum and sample count) separately from action execution time;\n4. screenshot capture time, frame age at delivery (current and rolling p95), and skipped frames under slow-client backpressure;\n5. time from input dispatch to visible page change.
 
 Do not combine these into one vague "FPS" number. A stream can deliver many frames while the model still reacts slowly, and a fast action can occur while the display is temporarily stale.
 
