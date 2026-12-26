@@ -330,3 +330,61 @@ class SelfEvaluator:
             return Evaluation("needs_review", False,
                               "A follow-up observation exists, but no task-specific postcondition verified the effect.")
         return Evaluation("unverified", False, "The action ran without a verified postcondition.")
+
+
+class FramePerceptionLoop:
+    """Consumes fresh browser frames independently of model turns.
+
+    This loop only fingerprints frames and records bounded counters. It never
+    calls a model, reads page text, or dispatches browser actions.
+    """
+
+    def __init__(self, worker: Any, monitor: PerformanceMonitor, *,
+                 max_frame_age_ms: float = 500.0, wait_timeout: float = 0.25) -> None:
+        if max_frame_age_ms < 0 or wait_timeout <= 0:
+            raise ValueError("Invalid frame perception limits")
+        self.worker = worker
+        self.monitor = monitor
+        self.max_frame_age_ms = max_frame_age_ms
+        self.wait_timeout = wait_timeout
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._engine = VisualReactionEngine(cooldown_ms=0)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._engine.reset()
+        self._thread = threading.Thread(
+            target=self._run, name="overmind-frame-perception", daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float = 1.0) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=max(0.0, timeout))
+
+    def _run(self) -> None:
+        try:
+            _, sequence, _ = self.worker.latest_frame()
+            sequence = max(0, int(sequence) - 1)
+            snapshot = type("FrameOnlySnapshot", (), {
+                "url": "", "title": "", "dom_fingerprint": "", "page_text": "",
+            })()
+            while not self._stop.is_set():
+                item = self.worker.wait_for_frame(sequence, timeout=self.wait_timeout)
+                if item is None:
+                    continue
+                sequence, frame, captured_at = item
+                age_ms = max(0.0, (time.monotonic() - captured_at) * 1000)
+                if age_ms > self.max_frame_age_ms:
+                    self.monitor.increment("perception_frame_stale")
+                    continue
+                reaction = self._engine.observe(snapshot, frame)
+                self.monitor.increment("perception_frames")
+                if reaction.changed:
+                    self.monitor.increment("perception_frame_changes")
+        except Exception:
+            self.monitor.increment("perception_loop_errors")
