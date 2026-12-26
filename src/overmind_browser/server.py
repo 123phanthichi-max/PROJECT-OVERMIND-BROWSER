@@ -230,8 +230,8 @@ class Handler(BaseHTTPRequestHandler):
                 while True:
                     frame, sequence, captured_at = BROWSER.latest_frame()
                     if frame is not None and sequence != last_sequence:
-                        part = (b"--frame\\r\\nContent-Type: image/jpeg\\r\\nContent-Length: " +
-                                str(len(frame)).encode("ascii") + b"\\r\\n\\r\\n" + frame + b"\\r\\n")
+                        part = (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                                str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n")
                         self.wfile.write(part)
                         self.wfile.flush()
                         last_sequence = sequence
