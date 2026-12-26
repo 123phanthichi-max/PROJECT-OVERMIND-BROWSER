@@ -17,6 +17,7 @@ The project is being built around a strict rule: **a browser command returning i
 - Pre-action URL scope policy and conservative sensitive-text signal scan.
 - GitHub Actions unit-test workflow.
 - Authenticated MJPEG Live Browser preview with an 8 FPS capture target; actual capture and delivery rates depend on the host and page.
+- Agent tasks subscribe to the same latest-frame buffer and reuse a JPEG captured within the last 500 ms for vision turns, falling back to an on-demand screenshot when the live frame is stale. This is a continuous capture feed, not yet WebRTC video or per-frame model inference.
 - Capability-gated screenshot input for vision-capable planner routes.
 - Deterministic Fast Decision observer for changed, stable, loading and common error states.
 - Bounded `key_sequence` input batches arrows/WASD/Space into one browser-worker round trip (up to 8 steps, 2 seconds total), with keys released after every step.
