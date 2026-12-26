@@ -57,6 +57,11 @@ class FakeBrowser:
         return ActionReceipt("key_down", ActionStatus.EXECUTED_UNVERIFIED, True, False,
                              before=self.current, after=self.current)
 
+    async def key_sequence(self, steps):
+        self.calls.append(("key_sequence", steps))
+        return ActionReceipt("key_sequence", ActionStatus.EXECUTED_UNVERIFIED, True, False,
+                             before=self.current, after=self.current)
+
 
 def response(*calls, content=""):
     return LLMResponse("fake", "fake-model", content=content, tool_calls=tuple(calls))
@@ -288,3 +293,41 @@ async def test_streamed_tool_executes_before_provider_finishes_streaming():
     assert browser.calls == [("key_down", "ArrowRight", 220)]
     assert result.steps[0].action_completed
     assert result.telemetry["streaming_mode"] == "sse"
+
+
+@pytest.mark.asyncio
+async def test_agent_batches_movement_keys_into_one_browser_round_trip():
+    steps = [
+        {"keys": ["ArrowUp"], "hold_ms": 180},
+        {"keys": ["ArrowUp", "ArrowRight"], "hold_ms": 120},
+        {"keys": ["Space"], "hold_ms": 80},
+    ]
+    router = FakeRouter([
+        response(ToolCall("1", "key_sequence", {"steps": steps})),
+        response(content="Movement sequence dispatched; its in-game effect is unverified."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Move through the game quickly")
+    assert result.status == "completed"
+    assert browser.calls == [("key_sequence", steps)]
+    assert result.steps[0].action == "key_sequence"
+    assert result.steps[0].status is ActionStatus.EXECUTED_UNVERIFIED
+
+
+@pytest.mark.asyncio
+async def test_agent_rejects_unsafe_or_overlong_movement_sequences():
+    router = FakeRouter([
+        response(ToolCall("1", "key_sequence", {"steps": [
+            {"keys": ["Enter"], "hold_ms": 500},
+            {"keys": ["ArrowUp"], "hold_ms": 500},
+            {"keys": ["ArrowUp"], "hold_ms": 500},
+            {"keys": ["ArrowUp"], "hold_ms": 500},
+            {"keys": ["ArrowUp"], "hold_ms": 500},
+        ]})),
+        response(content="The invalid movement sequence was rejected."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Try an invalid movement macro")
+    assert result.status == "completed"
+    assert browser.calls == []
+    assert result.steps == ()
