@@ -20,7 +20,7 @@ model from a vendor supports every feature.
 
 The server reads secrets from environment variables or a secret manager. Never put provider keys
 in Android preferences, browser JavaScript, source files, Git commits, task prompts or logs.
-The `local_openai_compatible` route is the only keyless mode and rejects non-loopback URLs.
+The `local_openai_compatible` route is the only keyless mode and rejects non-loopback URLs. Declare only capabilities that your exact local model actually supports; add `vision` and `tool_calling` only after verifying them.
 Do not expose an unauthenticated local inference port to the public internet.
 Never expose raw provider exceptions or request headers to the dashboard.
 
@@ -41,9 +41,9 @@ secret values:
   {
     "provider": "local_openai_compatible",
     "name": "ollama-local",
-    "model": "qwen2.5:3b",
+    "model": "your-local-model",
     "base_url": "http://127.0.0.1:11434/v1",
-    "capabilities": ["text", "vision", "tool_calling"],
+    "capabilities": ["text"],
     "priority": 5
   },
   {
