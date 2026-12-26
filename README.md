@@ -23,6 +23,7 @@ The project is being built around a strict rule: **a browser command returning i
 - Bounded `key_sequence` input batches arrows/WASD/Space into one browser-worker round trip (up to 8 steps, 2 seconds total), with keys released after every step.
 - `canvas_click` converts normalized coordinates into a click inside the first visible HTML canvas only, for canvas-based games and apps.
 - Bounded cognition layer: visual change reactions, verified-history action hints, short-term visual event memory, pluggable multi-agent analysis roles and conservative self-evaluation.
+- Opt-in visual reflex dispatch for game-like tasks: fresh high-confidence hazard observations can trigger one short validated movement through the normal orchestrator and browser-worker path; stale frames, manual pause, cooldown, burst and action-budget guards remain active.
 - Dedicated authenticated performance dashboard with model/action latency, token totals, agent counters and live-stream metadata.
 
 ## Install
