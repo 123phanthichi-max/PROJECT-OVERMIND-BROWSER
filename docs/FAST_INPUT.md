@@ -25,7 +25,7 @@ OVERMIND adopts the public architectural ideas (continuous observation where ava
 - The existing Live Browser MJPEG preview is a diagnostic view, not a WebRTC transport and not a model-side continuous video stream.
 - The current planner still uses provider calls for complex decisions. The key sequence only batches simple, low-risk movement input.
 - Sequence output remains `executed_unverified`; a changed screenshot or DOM fingerprint alone is not proof that a task objective succeeded.
-- The browser worker remains the sole owner of Playwright. All input is serialized through its job queue.
+- The browser worker remains the sole owner of Playwright. All input is serialized through its job queue. Queue-wait telemetry is recorded independently so queue contention is not mistaken for slow browser execution.
 - Sensitive form actions, purchases, account changes and other consequential actions remain outside this movement tool and continue to use the existing approval policy.
 - Real-host performance must be measured on the target InstaBox machine. CI tests validate bounded dispatch and validation, not actual game FPS or end-to-end latency.
 
@@ -34,7 +34,7 @@ OVERMIND adopts the public architectural ideas (continuous observation where ava
 Record, separately:
 1. planner first-token and first-complete-tool latency;
 2. first action dispatch latency;
-3. browser queue wait and action execution time;
+3. browser queue wait (reported as the mean, maximum and sample count) separately from action execution time;
 4. screenshot capture time and frame age at display;
 5. time from input dispatch to visible page change.
 
