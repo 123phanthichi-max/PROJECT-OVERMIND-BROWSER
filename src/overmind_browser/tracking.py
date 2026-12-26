@@ -86,12 +86,12 @@ class VisualEntityTracker:
         search_radius_px: int = 18,
         search_step_px: int = 2,
         max_frame_age_ms: float = 350.0,
-        max_track_age_ms: float = 900.0,
+        max_track_age_ms: float = 2400.0,
         max_drift_px: float = 48.0,
         min_template_score: float = 0.90,
         min_entity_confidence: float = 0.80,
         max_entities: int = 8,
-        max_frames: int = 8,
+        max_frames: int = 16,
     ) -> None:
         if patch_size < 5 or patch_size % 2 == 0:
             raise ValueError("patch_size must be an odd integer >= 5")
@@ -221,6 +221,11 @@ class VisualEntityTracker:
                 confidence=float(confidence),
             ))
         if not tracks:
+            with self._lock:
+                self._clear_locked()
+                self._scene_summary = str(getattr(state, "scene_summary", ""))[:320]
+                self._anchored_at = stamp
+                self._last_frame_at = stamp
             return False
         with self._lock:
             self._tracks = tracks
