@@ -5,6 +5,7 @@ These components produce observations and proposals only. They never execute bro
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 import time
@@ -390,9 +391,9 @@ class VisualStateExtractor:
     def _parse(self, content: str, provider: str, model: str) -> VisualState | None:
         raw = content.strip()
         if raw.startswith("```"):
-            raw = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", raw, flags=re.I)
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
         try:
-            data = __import__("json").loads(raw)
+            data = json.loads(raw)
         except (TypeError, ValueError):
             return None
         if not isinstance(data, dict):
