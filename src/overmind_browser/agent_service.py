@@ -45,6 +45,9 @@ class _BrowserFacade:
     async def snapshot(self) -> BrowserSnapshot:
         return await asyncio.to_thread(self.worker.call, "agent_snapshot", timeout=8)
 
+    async def screenshot(self) -> bytes:
+        return await asyncio.to_thread(self.worker.call, "agent_screenshot", timeout=8)
+
     async def navigate(self, url: str) -> ActionReceipt:
         return await asyncio.to_thread(
             self.worker.call, "agent_navigate", {"url": url}, timeout=25
