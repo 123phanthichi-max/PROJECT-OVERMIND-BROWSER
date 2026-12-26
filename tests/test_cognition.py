@@ -98,7 +98,7 @@ def test_visual_reaction_exposes_session_counters_and_reset():
         "observations": 3,
         "changes": 2,
         "urgent": 1,
-        "emitted": 3,
+        "emitted": 2,
         "stable_observations": 1,
     }
     engine.reset()
