@@ -86,6 +86,11 @@ class _BrowserFacade:
             self.worker.call, "agent_key_sequence", {"steps": steps}, timeout=12
         )
 
+    async def canvas_click(self, x: float, y: float) -> ActionReceipt:
+        return await asyncio.to_thread(
+            self.worker.call, "agent_canvas_click", {"x": x, "y": y}, timeout=8
+        )
+
 
 @dataclass
 class _Approval:
