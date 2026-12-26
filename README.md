@@ -20,6 +20,8 @@ The project is being built around a strict rule: **a browser command returning i
 - Authenticated MJPEG Live Browser preview with a 5 FPS target and cached JPEG frames.
 - Capability-gated screenshot input for vision-capable planner routes.
 - Deterministic Fast Decision observer for changed, stable, loading and common error states.
+- Bounded cognition layer: visual change reactions, verified-history action hints, short-term visual event memory, pluggable multi-agent analysis roles and conservative self-evaluation.
+- Dedicated authenticated performance dashboard with model/action latency, token totals, agent counters and live-stream metadata.
 
 ## Install
 
@@ -64,6 +66,10 @@ The provider-neutral `AgentOrchestrator` runs a bounded observe/plan/act loop us
 The orchestrator enforces model-turn and action-step limits, cooperative pause/cancel checkpoints, and repeated action/state detection. Sensitive-looking click selectors (for example delete, payment, purchase or submit controls) require an explicit async approval callback; without one they are not executed. This selector check is a conservative heuristic, not a complete classifier.
 
 Navigation receipts may be verified against the expected URL. Click receipts remain `executed_unverified` until a task-specific postcondition is added. The model cannot promote an unverified receipt to success. The loop is a tested core module, not yet exposed as a remote HTTP task endpoint or connected to the Android screen.
+
+## Cognition and performance layer
+
+See [Cognition Engine](docs/COGNITIVE_ENGINE.md) for the visual reaction, prediction, bounded memory, multi-agent role and self-evaluation contracts, plus dashboard telemetry and current limitations.
 
 ## Research and design
 
