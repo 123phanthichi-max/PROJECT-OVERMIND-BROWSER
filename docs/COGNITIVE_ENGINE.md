@@ -5,7 +5,7 @@ This branch adds a provider-neutral foundation for the next OVERMIND browser-age
 ## Components
 
 - `PerformanceMonitor`: thread-safe counters, bounded latency samples, percentiles and token totals.
-- `VisualReactionEngine`: hashes the latest DOM/page/frame observation and emits a lightweight change signal. It does not call a model or execute actions.
+- `VisualReactionEngine`: hashes the latest DOM/page/frame observation and emits a lightweight change signal. After each completed browser action, both buffered and streaming dispatch paths feed the resulting page snapshot into it. Per-task telemetry reports observation/change/urgent/emission counters; it does not call a model or execute actions.
 - `ActionPredictor`: suggests repeated state-to-action patterns from verified history. Every suggestion explicitly requires model confirmation; nothing is auto-executed.
 - `VisualMemory`: bounded TTL event memory. It stores short summaries and fingerprints, not screenshots or raw page text, and redacts common secret-shaped values.
 - `MultiAgentCoordinator`: bounded observer/planner/critic role runner. Role outputs are proposals only and are not connected to browser execution.
@@ -19,7 +19,7 @@ Polling runs only while the performance tab is visible. The endpoint does not tr
 
 ## Current limitations
 
-- Frame comparison currently uses a SHA-256 fingerprint of the provided JPEG bytes plus page metadata. It detects changes, not semantic objects; it does not yet use an image embedding or OCR model.
+- Perception is currently action-triggered page observation, not an independent 8 FPS semantic vision loop. Frame comparison uses a SHA-256 fingerprint of provided JPEG bytes plus page metadata. It detects byte/DOM changes, not semantic objects; it does not yet use an image embedding or OCR model.
 - Prediction is a conservative frequency-based hint, not an autonomous policy.
 - Multi-agent role handlers are pluggable but no extra model calls are enabled by default. This avoids multiplying token usage or creating conflicting browser actions.
 - Performance data is in-memory and resets when the server restarts.
