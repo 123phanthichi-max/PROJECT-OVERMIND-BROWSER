@@ -78,6 +78,7 @@ See [Cognition Engine](docs/COGNITIVE_ENGINE.md) for the visual reaction, predic
 - [Failure coverage matrix](docs/FAILURE_COVERAGE.md)
 - [Architecture and retry rules](docs/ARCHITECTURE.md)
 - [Live Browser community testing guide](docs/LIVE_BROWSER_TESTING.md)
+- [Fast Input and streaming design](docs/FAST_INPUT.md)
 
 The matrix maps failure classes found while studying Playwright, Browser Use, Skyvern and BrowserGym to defenses and regression tests.
 
