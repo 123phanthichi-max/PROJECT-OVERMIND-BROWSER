@@ -231,3 +231,52 @@ def test_frame_perception_loop_rejects_stale_frames():
     counters = monitor.as_dict()["counters"]
     assert counters["perception_frame_stale"] == 1
     assert counters.get("perception_frames", 0) == 0
+
+
+
+def _reflex_state(*, player=(0.4, 0.5, 0.99), hazard=(0.5, 0.5, 0.99)):
+    from overmind_browser.cognition import VisualEntity, VisualState
+    return VisualState(
+        scene_summary="game",
+        entities=(
+            VisualEntity("player", "player", player[0], player[1], player[2]),
+            VisualEntity("near obstacle", "hazard", hazard[0], hazard[1], hazard[2]),
+        ),
+    )
+
+
+def test_visual_reflex_proposes_short_escape_but_never_executes():
+    from overmind_browser.cognition import VisualReflexPolicy
+    policy = VisualReflexPolicy()
+    proposal = policy.propose(_reflex_state(), observed_at=10.0, now=10.1)
+    assert proposal is not None
+    assert proposal.action == "key_sequence"
+    assert proposal.args == {"steps": [{"keys": ["ArrowLeft"], "hold_ms": 120}]}
+    assert proposal.priority == 80
+    assert proposal.expires_at == 10.45
+    assert policy.stats()["burst"] == 0
+
+
+def test_visual_reflex_rejects_stale_low_confidence_and_paused_states():
+    from overmind_browser.cognition import VisualReflexPolicy
+    policy = VisualReflexPolicy()
+    assert policy.propose(_reflex_state(), observed_at=1.0, now=2.0) is None
+    assert policy.propose(_reflex_state(player=(0.4, 0.5, 0.5)), observed_at=10, now=10.1) is None
+    assert policy.propose(_reflex_state(), observed_at=10, now=10.1, manual_paused=True) is None
+
+
+def test_visual_reflex_requires_nearby_hazard_and_validates_burst_cooldown():
+    from overmind_browser.cognition import VisualReflexPolicy
+    policy = VisualReflexPolicy(max_burst=2, cooldown_seconds=0.5)
+    assert policy.propose(_reflex_state(hazard=(0.9, 0.9, 0.99)),
+                          observed_at=10, now=10.1) is None
+    first = policy.propose(_reflex_state(), observed_at=10, now=10.1)
+    assert first is not None
+    policy.record_dispatched(dispatched_at=10.1)
+    assert policy.propose(_reflex_state(), observed_at=10.2, now=10.2) is None
+    second = policy.propose(_reflex_state(), observed_at=10.7, now=10.7)
+    assert second is not None
+    policy.record_dispatched(dispatched_at=10.7)
+    assert policy.propose(_reflex_state(), observed_at=11.3, now=11.3) is None
+    policy.reset_burst()
+    assert policy.propose(_reflex_state(), observed_at=11.3, now=11.3) is not None
