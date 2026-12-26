@@ -20,6 +20,7 @@ The project is being built around a strict rule: **a browser command returning i
 - Authenticated MJPEG Live Browser preview with a 5 FPS target and cached JPEG frames.
 - Capability-gated screenshot input for vision-capable planner routes.
 - Deterministic Fast Decision observer for changed, stable, loading and common error states.
+- Bounded `key_sequence` input batches arrows/WASD/Space into one browser-worker round trip (up to 8 steps, 2 seconds total), with keys released after every step.
 - Bounded cognition layer: visual change reactions, verified-history action hints, short-term visual event memory, pluggable multi-agent analysis roles and conservative self-evaluation.
 - Dedicated authenticated performance dashboard with model/action latency, token totals, agent counters and live-stream metadata.
 
@@ -63,7 +64,7 @@ A click currently returns `executed_unverified` unless a task-specific postcondi
 
 The provider-neutral `AgentOrchestrator` runs a bounded observe/plan/act loop using the configured `ModelRouter` and the existing Playwright adapter. It exposes only three implemented tools: `navigate`, `click`, and read-only `get_page_state`. Unknown tools and malformed arguments are rejected.
 
-The orchestrator enforces model-turn and action-step limits, cooperative pause/cancel checkpoints, and repeated action/state detection. Sensitive-looking click selectors (for example delete, payment, purchase or submit controls) require an explicit async approval callback; without one they are not executed. This selector check is a conservative heuristic, not a complete classifier.
+The orchestrator enforces model-turn and action-step limits, cooperative pause/cancel checkpoints, and repeated action/state detection. For latency-sensitive movement it can dispatch a bounded `key_sequence` as one tool call, avoiding a separate model round trip for every key tap. Sensitive-looking click selectors (for example delete, payment, purchase or submit controls) require an explicit async approval callback; without one they are not executed. This selector check is a conservative heuristic, not a complete classifier.
 
 Navigation receipts may be verified against the expected URL. Click receipts remain `executed_unverified` until a task-specific postcondition is added. The model cannot promote an unverified receipt to success. The loop is a tested core module, not yet exposed as a remote HTTP task endpoint or connected to the Android screen.
 
