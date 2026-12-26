@@ -7,6 +7,8 @@ switch vendors without changing its orchestration contract.
 
 - OpenAI Chat Completions-compatible endpoints: OpenAI, DeepSeek, Groq, Mistral, Together AI,
   OpenRouter and compatible gateways. Supply the provider's documented base URL and model ID.
+- Local OpenAI-compatible runtimes such as Ollama: use `local_openai_compatible`; keyless mode
+  is restricted to `localhost`, `127.0.0.1`, or `::1` loopback endpoints.
 - Anthropic Messages API.
 - Google Gemini generateContent API.
 
@@ -18,6 +20,8 @@ model from a vendor supports every feature.
 
 The server reads secrets from environment variables or a secret manager. Never put provider keys
 in Android preferences, browser JavaScript, source files, Git commits, task prompts or logs.
+The `local_openai_compatible` route is the only keyless mode and rejects non-loopback URLs.
+Do not expose an unauthenticated local inference port to the public internet.
 Never expose raw provider exceptions or request headers to the dashboard.
 
 Set `OVERMIND_LLM_ROUTES` to a JSON array. The config stores environment-variable names, not
@@ -33,6 +37,14 @@ secret values:
     "base_url": "https://api.openai.com/v1",
     "capabilities": ["text", "vision", "tool_calling", "json_mode"],
     "priority": 10
+  },
+  {
+    "provider": "local_openai_compatible",
+    "name": "ollama-local",
+    "model": "qwen2.5:3b",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "capabilities": ["text", "vision", "tool_calling"],
+    "priority": 5
   },
   {
     "provider": "anthropic",
