@@ -493,6 +493,18 @@ class BrowserWorker:
         with self._stream_condition:
             return self._latest_frame or None, self._frame_sequence, self._latest_frame_at
 
+    def fresh_frame(self, max_age_ms: float = 500.0) -> bytes | None:
+        """Return the newest captured JPEG only when it is recent enough."""
+        if max_age_ms < 0:
+            raise ValueError("max_age_ms cannot be negative.")
+        with self._stream_condition:
+            if not self._latest_frame or not self._latest_frame_at:
+                return None
+            age_ms = max(0.0, (time.monotonic() - self._latest_frame_at) * 1000)
+            if age_ms > max_age_ms:
+                return None
+            return self._latest_frame
+
     def close(self) -> None:
         self._jobs.put(None)
         self._thread.join(timeout=5)
