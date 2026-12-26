@@ -17,6 +17,9 @@ The project is being built around a strict rule: **a browser command returning i
 - Pre-action URL scope policy and conservative sensitive-text signal scan.
 - Failure coverage matrix and architecture notes.
 - GitHub Actions unit-test workflow.
+- Authenticated MJPEG Live Browser preview with a 5 FPS target and cached JPEG frames.
+- Capability-gated screenshot input for vision-capable planner routes.
+- Deterministic Fast Decision observer for changed, stable, loading and common error states.
 
 ## Install
 
@@ -105,4 +108,4 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 The `Android APK` workflow builds the debug APK when Android source files change on a push, or when manually dispatched. Backend-only commits do not trigger APK builds. Download the `overmind-browser-debug-apk` artifact from the workflow run.
 
-This first APK is a remote-dashboard shell; the dashboard now exposes the task API and human approval flow. The authenticated dashboard can navigate, click a CSS selector, capture a browser screenshot, submit a bounded AI browser task, monitor its progress and approve/deny sensitive actions. Configure one or more tool-capable provider routes with environment variables as documented in [InstaBox setup](docs/INSTABOX_SETUP.md). A native live screenshot/refresh surface, richer action verification, and end-to-end tests on a real InstaBox machine are still outstanding. Debug APKs are unsigned for Play Store distribution.
+This first APK is a remote-dashboard shell; the dashboard now exposes the task API and human approval flow. The authenticated dashboard can navigate, click a CSS selector, capture a browser screenshot, submit a bounded AI browser task, monitor its progress, approve/deny sensitive actions, and open a separate **Live Browser** tab. Live preview uses an authenticated MJPEG endpoint with a 5 FPS target; actual throughput depends on the host and page complexity. Vision-capable routes receive a fresh JPEG observation during planner turns, while routes without vision continue using DOM/text observations. The local Fast Decision observer classifies common page states without making browser actions or bypassing approval gates. Configure provider capabilities and keys as documented in [InstaBox setup](docs/INSTABOX_SETUP.md). CDP backend, richer action verification, downloads, and end-to-end tests on a real InstaBox machine remain outstanding. Debug APKs are unsigned for Play Store distribution.
