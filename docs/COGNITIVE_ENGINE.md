@@ -34,3 +34,12 @@ Polling runs only while the performance tab is visible. The endpoint does not tr
 - Predictions and multi-agent proposals are never executed by these components.
 - Existing approval gates, URL checks, action budgets and receipt semantics remain authoritative.
 - Memory is bounded by capacity and TTL and does not retain raw screenshots.
+
+
+## Deterministic reflex proposal layer
+
+- `VisualReflexPolicy` can propose one brief escape movement when a fresh visual state contains a high-confidence player and a nearby, high-confidence hazard.
+- It rejects stale observations (500 ms default), low-confidence geometry, manual-pause state, distant hazards, cooldown violations and proposals after the configured dispatch burst.
+- Proposals expire quickly (350 ms default), use the existing bounded `key_sequence` shape and remain suggestions only. The policy has no browser reference and cannot execute actions.
+- A future executor must re-check expiry, manual takeover, action limits and normal orchestrator/browser-worker validation immediately before dispatch. Dispatch is not proof of effect; the existing receipt and postcondition verification rules still apply.
+- The first policy is intentionally narrow: it does not infer arbitrary goals, click entities, trust free-form visual instructions, or run a model on every frame.
