@@ -419,6 +419,10 @@ async def test_visual_reflex_executor_does_not_dispatch_for_ordinary_browsing_or
         state, observed_at=time.monotonic(), task="Summarize this webpage",
         receipts=receipts, telemetry=telemetry, task_started=time.perf_counter(),
     )
+    await agent._execute_reflex_proposal(
+        state, observed_at=time.monotonic(), task="Display the dashboard",
+        receipts=receipts, telemetry=telemetry, task_started=time.perf_counter(),
+    )
     await agent.session.pause()
     await agent._execute_reflex_proposal(
         state, observed_at=time.monotonic(), task="Play the game",
