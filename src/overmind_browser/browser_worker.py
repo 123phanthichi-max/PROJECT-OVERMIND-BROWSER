@@ -159,7 +159,7 @@ class BrowserWorker:
                     fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
                     result = BrowserSnapshot(url=str(page.url), title=page.title(),
                         dom_fingerprint=fingerprint, frame_count=len(page.frames), page_text=body[:12000])
-                elif job.name in {"agent_navigate", "agent_click", "agent_type", "agent_scroll", "agent_key_press", "agent_key_down", "agent_key_up", "agent_key_sequence"}:
+                elif job.name in {"agent_navigate", "agent_click", "agent_type", "agent_scroll", "agent_key_press", "agent_key_down", "agent_key_up", "agent_key_sequence", "agent_canvas_click"}:
                     from hashlib import sha256
 
                     from .verification import executed_unverified, verify_navigation
@@ -220,6 +220,21 @@ class BrowserWorker:
                             page.mouse.wheel(0, amount if direction == "down" else -amount)
                             after = snapshot_now()
                             result = executed_unverified("scroll", before, after)
+                        elif job.name == "agent_canvas_click":
+                            x, y = job.payload.get("x"), job.payload.get("y")
+                            if (not isinstance(x, (int, float)) or isinstance(x, bool) or
+                                not isinstance(y, (int, float)) or isinstance(y, bool) or
+                                not 0 <= x <= 1 or not 0 <= y <= 1):
+                                raise ValueError("Canvas coordinates must be numbers from 0 to 1.")
+                            canvas = page.locator("canvas:visible").first
+                            canvas.wait_for(state="visible", timeout=1000)
+                            bounds = canvas.bounding_box()
+                            if not bounds or bounds["width"] <= 0 or bounds["height"] <= 0:
+                                raise RuntimeError("No visible canvas with usable bounds was found.")
+                            page.mouse.click(bounds["x"] + x * bounds["width"],
+                                             bounds["y"] + y * bounds["height"])
+                            after = snapshot_now()
+                            result = executed_unverified("canvas_click", before, after)
                         elif job.name == "agent_key_sequence":
                             steps = job.payload.get("steps")
                             allowed_movement = {"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d", "Space"}
@@ -282,7 +297,7 @@ class BrowserWorker:
                             "agent_navigate": "navigate", "agent_click": "click",
                             "agent_type": "type_text", "agent_scroll": "scroll",
                             "agent_key_press": "key_press", "agent_key_down": "key_down", "agent_key_up": "key_up",
-                            "agent_key_sequence": "key_sequence",
+                            "agent_key_sequence": "key_sequence", "agent_canvas_click": "canvas_click",
                         }[job.name]
                         result = ActionReceipt(
                             action=action_name,
