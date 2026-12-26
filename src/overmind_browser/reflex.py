@@ -32,3 +32,34 @@ class LoopGuard:
 
     def reset(self) -> None:
         self._history.clear()
+
+
+class FastDecision:
+    """Cheap deterministic page-state classifier; it observes but never executes actions."""
+
+    _ERROR_MARKERS = ("access denied", "403 forbidden", "404 not found", "500 internal server error",
+                      "something went wrong", "application error", "page crashed")
+    _LOADING_MARKERS = ("loading...", "please wait", "just a moment", "initializing")
+
+    def __init__(self) -> None:
+        self._last_fingerprint = ""
+
+    def inspect(self, snapshot: object) -> dict[str, str | bool]:
+        title = str(getattr(snapshot, "title", ""))
+        page_text = str(getattr(snapshot, "page_text", ""))
+        fingerprint = str(getattr(snapshot, "dom_fingerprint", ""))
+        visible = (title + " " + page_text).lower()
+        if any(marker in visible for marker in self._ERROR_MARKERS):
+            state, reason = "error", "A common page error marker is visible."
+        elif any(marker in visible for marker in self._LOADING_MARKERS):
+            state, reason = "loading", "The page appears to still be loading."
+        elif not visible.strip():
+            state, reason = "blank", "No visible title or page text was observed."
+        elif fingerprint and fingerprint == self._last_fingerprint:
+            state, reason = "stable", "The visible DOM fingerprint has not changed."
+        else:
+            state, reason = "changed", "The visible page state differs from the previous observation."
+        changed = bool(fingerprint and fingerprint != self._last_fingerprint)
+        if fingerprint:
+            self._last_fingerprint = fingerprint
+        return {"state": state, "changed": changed, "reason": reason}
