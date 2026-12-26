@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from overmind_browser.cognition import (
     ActionPredictor, AgentRole, MultiAgentCoordinator, PerformanceMonitor,
-    SelfEvaluator, VisualMemory, VisualReactionEngine,
+    RoleOutput, SelfEvaluator, VisualMemory, VisualReactionEngine,
 )
 from overmind_browser.models import ActionReceipt, ActionStatus, BrowserSnapshot
 
@@ -65,12 +65,8 @@ def test_visual_memory_redacts_secrets_and_bounds_history():
 
 def test_multi_agent_coordinator_runs_roles_and_sorts_outputs():
     coordinator = MultiAgentCoordinator({
-        AgentRole.PLANNER: lambda task, obs: __import__(
-            "overmind_browser.cognition", fromlist=["RoleOutput"]
-        ).RoleOutput(AgentRole.PLANNER, "plan"),
-        AgentRole.OBSERVER: lambda task, obs: __import__(
-            "overmind_browser.cognition", fromlist=["RoleOutput"]
-        ).RoleOutput(AgentRole.OBSERVER, "observed"),
+        AgentRole.PLANNER: lambda task, obs: RoleOutput(AgentRole.PLANNER, "plan"),
+        AgentRole.OBSERVER: lambda task, obs: RoleOutput(AgentRole.OBSERVER, "observed"),
     })
     results = coordinator.analyze("inspect page", {"url": "https://example.test"})
     assert [item.role for item in results] == [AgentRole.OBSERVER, AgentRole.PLANNER]
