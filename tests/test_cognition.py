@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from overmind_browser.cognition import (
-    ActionPredictor, AgentRole, FramePerceptionLoop, MultiAgentCoordinator, PerformanceMonitor,
+    ActionPredictor, AgentRole, FramePerceptionLoop, MultiAgentCoordinator, PerformanceMonitor, VisualStateExtractor,
     RoleOutput, SelfEvaluator, VisualMemory, VisualReactionEngine,
 )
 from overmind_browser.models import ActionReceipt, ActionStatus, BrowserSnapshot
@@ -109,6 +109,63 @@ def test_visual_reaction_exposes_session_counters_and_reset():
         "emitted": 0,
         "stable_observations": 0,
     }
+
+
+def test_visual_state_extractor_parses_bounded_unverified_observation():
+    extractor = VisualStateExtractor()
+    state = extractor._parse(
+        '{"scene_summary":"Arena","entities":[{"label":"player","category":"character",'
+        '"x":0.4,"y":0.7,"confidence":0.9},{"label":"bad","x":2,"y":-1,'
+        '"confidence":4}],"objectives":["collect item"],"hazards":["nearby obstacle"]}',
+        "local", "vision-model",
+    )
+    assert state is not None
+    data = state.as_dict()
+    assert data["entities"][0]["x"] == 0.4
+    assert data["entities"][1]["x"] is None
+    assert data["entities"][1]["y"] is None
+    assert data["entities"][1]["confidence"] == 1.0
+    assert data["is_verified"] is False
+    assert data["objectives"] == ["collect item"]
+
+
+def test_visual_state_extractor_calls_only_on_changed_frames_and_within_budget():
+    from types import SimpleNamespace
+    from overmind_browser.llm import LLMResponse
+
+    class Route:
+        def supports(self, required):
+            return True
+
+    class Router:
+        routes = (Route(),)
+        def __init__(self):
+            self.calls = 0
+        def generate(self, request, required):
+            self.calls += 1
+            assert request.images
+            return LLMResponse("local", "vision", content='{"scene_summary":"test"}')
+
+    router = Router()
+    extractor = VisualStateExtractor(min_interval_seconds=0, max_calls=2)
+    first = extractor.extract(router, b"frame-1")
+    assert first is not None and first.scene_summary == "test"
+    assert extractor.extract(router, b"frame-1") is None
+    assert extractor.extract(router, b"frame-2") is not None
+    assert extractor.extract(router, b"frame-3") is None
+    assert router.calls == 2
+    assert extractor.stats() == {"calls": 2, "max_calls": 2, "has_state": 1}
+
+
+def test_visual_state_extractor_skips_when_no_vision_route():
+    class Route:
+        def supports(self, required):
+            return False
+    class Router:
+        routes = (Route(),)
+    extractor = VisualStateExtractor(min_interval_seconds=0)
+    assert extractor.extract(Router(), b"frame") is None
+    assert extractor.stats()["calls"] == 0
 
 
 def test_frame_perception_loop_observes_new_frames_without_model_calls():
