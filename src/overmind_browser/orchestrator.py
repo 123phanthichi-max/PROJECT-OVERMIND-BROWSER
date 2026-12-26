@@ -79,6 +79,14 @@ GET_PAGE_STATE = ToolDefinition(
 KEY_PRESS = ToolDefinition("key_press", "Press one supported key once.", {"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":False})
 KEY_DOWN = ToolDefinition("key_down", "Hold one key briefly; automatically released after 50-1200 ms.", {"type":"object","properties":{"key":{"type":"string"},"hold_ms":{"type":"integer","minimum":50,"maximum":1200}},"required":["key","hold_ms"],"additionalProperties":False})
 KEY_UP = ToolDefinition("key_up", "Release a key immediately.", {"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":False})
+CANVAS_CLICK = ToolDefinition(
+    "canvas_click",
+    "Click normalized x/y coordinates inside the first visible HTML canvas only.",
+    {"type": "object", "properties": {
+        "x": {"type": "number", "minimum": 0, "maximum": 1},
+        "y": {"type": "number", "minimum": 0, "maximum": 1}},
+     "required": ["x", "y"], "additionalProperties": False},
+)
 KEY_SEQUENCE = ToolDefinition(
     "key_sequence",
     "Run a short ordered movement-key sequence in one browser-worker round trip. Use only arrows, WASD or Space; each step releases its keys before the next step.",
@@ -90,7 +98,7 @@ KEY_SEQUENCE = ToolDefinition(
         "required": ["keys", "hold_ms"], "additionalProperties": False}}},
       "required": ["steps"], "additionalProperties": False},
 )
-TOOLS = (NAVIGATE, CLICK, TYPE_TEXT, SCROLL, GET_PAGE_STATE, KEY_PRESS, KEY_DOWN, KEY_UP, KEY_SEQUENCE)
+TOOLS = (NAVIGATE, CLICK, TYPE_TEXT, SCROLL, GET_PAGE_STATE, KEY_PRESS, KEY_DOWN, KEY_UP, KEY_SEQUENCE, CANVAS_CLICK)
 _TOOL_MAP = {tool.name: tool for tool in TOOLS}
 _SENSITIVE_CLICK_WORDS = (
     "submit", "delete", "remove", "purchase", "checkout", "payment", "pay",
@@ -147,7 +155,7 @@ class AgentOrchestrator:
             "navigate": {"url"}, "click": {"selector"},
             "type_text": {"selector", "text"}, "scroll": {"direction", "amount"},
             "get_page_state": set(), "key_press": {"key"}, "key_up": {"key"},
-            "key_down": {"key", "hold_ms"}, "key_sequence": {"steps"},
+            "key_down": {"key", "hold_ms"}, "key_sequence": {"steps"}, "canvas_click": {"x", "y"},
         }[call.name]
         if set(args) != expected:
             raise ValueError(f"Invalid arguments for {call.name}.")
@@ -164,6 +172,13 @@ class AgentOrchestrator:
             if not isinstance(value, str) or len(value) > 4000:
                 raise ValueError("text must be a string of at most 4000 characters.")
             return {"selector": selector.strip(), "text": value}
+        if call.name == "canvas_click":
+            x, y = args["x"], args["y"]
+            if (not isinstance(x, (int, float)) or isinstance(x, bool) or
+                not isinstance(y, (int, float)) or isinstance(y, bool) or
+                not 0 <= x <= 1 or not 0 <= y <= 1):
+                raise ValueError("canvas_click coordinates must be numbers from 0 to 1.")
+            return {"x": float(x), "y": float(y)}
         if call.name == "scroll":
             direction, amount = args["direction"], args["amount"]
             if direction not in {"up", "down"} or not isinstance(amount, int) or isinstance(amount, bool) or not 1 <= amount <= 1000:
@@ -260,6 +275,7 @@ class AgentOrchestrator:
             if call.name == "scroll": target = f"{args['direction']}:{args['amount']}"
             elif call.name == "type_text": target = f"{args['selector']}:{args['text']}"
             elif call.name == "key_sequence": target = json.dumps(args["steps"], sort_keys=True)
+            elif call.name == "canvas_click": target = f"canvas:{args['x']:.3f},{args['y']:.3f}"
             elif call.name in {"key_press", "key_down", "key_up"}: target = f"{args['key']}:{args.get('hold_ms', 0)}"
             loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
             if loop.should_stop:
@@ -273,6 +289,7 @@ class AgentOrchestrator:
             elif call.name == "key_press": receipt = await self.browser.key_press(args["key"])
             elif call.name == "key_down": receipt = await self.browser.key_down(args["key"], args["hold_ms"])
             elif call.name == "key_sequence": receipt = await self.browser.key_sequence(args["steps"])
+            elif call.name == "canvas_click": receipt = await self.browser.canvas_click(args["x"], args["y"])
             else: receipt = await self.browser.key_up(args["key"])
             action_ms = (time.perf_counter() - started) * 1000
             telemetry["action_execution_ms"] += action_ms
@@ -474,6 +491,8 @@ class AgentOrchestrator:
                         receipt = await self.browser.key_down(args["key"], args["hold_ms"])
                     elif call.name == "key_sequence":
                         receipt = await self.browser.key_sequence(args["steps"])
+                    elif call.name == "canvas_click":
+                        receipt = await self.browser.canvas_click(args["x"], args["y"])
                     else:
                         receipt = await self.browser.key_up(args["key"])
                     action_ms = (time.perf_counter() - action_started) * 1000
