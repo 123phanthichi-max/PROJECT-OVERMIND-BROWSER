@@ -84,3 +84,28 @@ def test_self_evaluator_accepts_explicit_verified_receipt():
     result = SelfEvaluator.evaluate(receipt)
     assert result.status == "success"
     assert result.verified is True
+
+
+def test_visual_reaction_exposes_session_counters_and_reset():
+    engine = VisualReactionEngine(cooldown_ms=0)
+    page_a = BrowserSnapshot("https://example.test", "Home", "a", page_text="Welcome")
+    page_b = BrowserSnapshot("https://example.test", "Error", "b",
+                             page_text="Application error")
+    engine.observe(page_a)
+    engine.observe(page_a)
+    engine.observe(page_b)
+    assert engine.stats() == {
+        "observations": 3,
+        "changes": 2,
+        "urgent": 1,
+        "emitted": 3,
+        "stable_observations": 1,
+    }
+    engine.reset()
+    assert engine.stats() == {
+        "observations": 0,
+        "changes": 0,
+        "urgent": 0,
+        "emitted": 0,
+        "stable_observations": 0,
+    }
