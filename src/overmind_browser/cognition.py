@@ -538,3 +538,103 @@ class FramePerceptionLoop:
                     self.monitor.increment("perception_frame_changes")
         except Exception:
             self.monitor.increment("perception_loop_errors")
+
+
+
+@dataclass(frozen=True, slots=True)
+class ReflexProposal:
+    """A short-lived movement suggestion. It is not an executable receipt."""
+    action: str
+    args: Mapping[str, Any]
+    priority: int
+    created_at: float
+    expires_at: float
+    reason: str
+
+
+class VisualReflexPolicy:
+    """Deterministic hazard-avoidance proposer with freshness and burst limits.
+
+    This policy never calls the browser. A separate, explicitly authorized
+    executor must validate and dispatch any proposal through the normal
+    orchestrator/browser-worker path.
+    """
+
+    def __init__(self, *, min_confidence: float = 0.85,
+                 danger_radius: float = 0.18, max_state_age_ms: float = 500.0,
+                 cooldown_seconds: float = 0.35, proposal_ttl_seconds: float = 0.35,
+                 max_burst: int = 3, hold_ms: int = 120) -> None:
+        if not 0 < min_confidence <= 1:
+            raise ValueError("min_confidence must be in (0, 1]")
+        if not 0 < danger_radius <= 1 or max_state_age_ms < 0:
+            raise ValueError("Invalid spatial or freshness limit")
+        if cooldown_seconds < 0 or proposal_ttl_seconds <= 0:
+            raise ValueError("Invalid timing limit")
+        if max_burst < 1 or not 30 <= hold_ms <= 500:
+            raise ValueError("Invalid burst or hold limit")
+        self.min_confidence = min_confidence
+        self.danger_radius = danger_radius
+        self.max_state_age_ms = max_state_age_ms
+        self.cooldown_seconds = cooldown_seconds
+        self.proposal_ttl_seconds = proposal_ttl_seconds
+        self.max_burst = max_burst
+        self.hold_ms = hold_ms
+        self._last_dispatch = 0.0
+        self._burst = 0
+
+    def propose(self, state: VisualState, *, observed_at: float,
+                now: float | None = None, manual_paused: bool = False) -> ReflexProposal | None:
+        """Suggest one brief escape movement only from fresh, high-confidence geometry."""
+        current = time.monotonic() if now is None else now
+        if manual_paused or current < observed_at:
+            return None
+        if (current - observed_at) * 1000 > self.max_state_age_ms:
+            return None
+        if self._burst >= self.max_burst:
+            return None
+        if self._last_dispatch and current - self._last_dispatch < self.cooldown_seconds:
+            return None
+
+        player = next((item for item in state.entities
+                       if "player" in item.category.lower() and
+                       item.x is not None and item.y is not None and
+                       item.confidence >= self.min_confidence), None)
+        if player is None:
+            return None
+        hazards = [item for item in state.entities
+                   if ("hazard" in item.category.lower() or "hazard" in item.label.lower())
+                   and item.x is not None and item.y is not None
+                   and item.confidence >= self.min_confidence]
+        if not hazards:
+            return None
+        hazard = min(hazards, key=lambda item:
+                     (item.x - player.x) ** 2 + (item.y - player.y) ** 2)
+        dx, dy = player.x - hazard.x, player.y - hazard.y
+        if dx * dx + dy * dy > self.danger_radius * self.danger_radius:
+            return None
+        if abs(dx) >= abs(dy):
+            key = "ArrowLeft" if dx < 0 else "ArrowRight"
+        else:
+            key = "ArrowUp" if dy < 0 else "ArrowDown"
+        return ReflexProposal(
+            action="key_sequence",
+            args={"steps": [{"keys": [key], "hold_ms": self.hold_ms}]},
+            priority=80,
+            created_at=current,
+            expires_at=current + self.proposal_ttl_seconds,
+            reason="High-confidence nearby hazard; brief escape movement suggested.",
+        )
+
+    def record_dispatched(self, *, dispatched_at: float | None = None) -> None:
+        """Call only after a separate executor actually dispatches an approved proposal."""
+        self._last_dispatch = time.monotonic() if dispatched_at is None else dispatched_at
+        self._burst += 1
+
+    def reset_burst(self) -> None:
+        """Reset after a verified safe state or explicit controller reset."""
+        self._burst = 0
+        self._last_dispatch = 0.0
+
+    def stats(self) -> dict[str, int | float]:
+        return {"burst": self._burst, "max_burst": self.max_burst,
+                "last_dispatch": self._last_dispatch}
