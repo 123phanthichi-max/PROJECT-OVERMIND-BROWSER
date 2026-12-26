@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -245,9 +246,7 @@ class AgentOrchestrator:
     ) -> None:
         """Dispatch one opt-in reflex through the same validation and worker boundary."""
         task_intent = task.lower()
-        if not any(word in task_intent for word in (
-            "game", "play", "taming.io", "survive", "avoid", "dodge",
-        )):
+        if not re.search(r"\\b(game|play|survive|avoid|dodge)\\b|taming\\.io", task_intent):
             return
         async with self._stream_action_lock:
             if self.session.state is not SessionState.RUNNING:
