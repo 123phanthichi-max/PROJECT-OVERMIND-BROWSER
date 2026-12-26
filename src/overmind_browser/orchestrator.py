@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping
 
 from .llm import Capability, ImageInput, LLMRequest, ModelRouter, ToolCall, ToolDefinition
+from .cognition import (ActionPredictor, PerformanceMonitor, SelfEvaluator,
+                        VisualMemory, VisualReactionEngine)
 from .models import ActionReceipt, BrowserSnapshot
 from .reflex import FastDecision, LoopGuard
 from .session import SessionCancelled, SessionState, TaskSession
@@ -83,6 +86,7 @@ class AgentOrchestrator:
         session: TaskSession | None = None,
         approval: Approval | None = None,
         loop_guard: LoopGuard | None = None,
+        performance: PerformanceMonitor | None = None,
     ) -> None:
         self.router = router
         self.browser = browser
@@ -91,6 +95,11 @@ class AgentOrchestrator:
         self.approval = approval
         self.loop_guard = loop_guard or LoopGuard()
         self.fast_decision = FastDecision()
+        self.performance = performance
+        self.reaction_engine = VisualReactionEngine()
+        self.visual_memory = VisualMemory()
+        self.action_predictor = ActionPredictor()
+        self.self_evaluator = SelfEvaluator()
 
     @staticmethod
     def _sensitive(call: ToolCall) -> bool:
@@ -174,8 +183,12 @@ class AgentOrchestrator:
             await self.session.start()
         elif self.session.state is not SessionState.RUNNING:
             raise RuntimeError(f"Agent session is not runnable: {self.session.state}.")
+        task_started = time.perf_counter()
         initial_snapshot = await self.browser.snapshot()
         initial_fast_state = self.fast_decision.inspect(initial_snapshot)
+        reaction = self.reaction_engine.observe(initial_snapshot)
+        self.visual_memory.remember("initial_observation", reaction.reason,
+                                    reaction.fingerprint)
         messages: list[Mapping[str, Any]] = [
             {"role": "system", "content": (
                 "You are a cautious browser agent. Use only the provided tools. "
@@ -201,6 +214,7 @@ class AgentOrchestrator:
             while model_turns < self.limits.max_model_turns:
                 await self.session.checkpoint()
                 model_turns += 1
+                model_started = time.perf_counter()
                 response = await asyncio.to_thread(
                     self.router.generate,
                     LLMRequest(
@@ -212,6 +226,15 @@ class AgentOrchestrator:
                     ),
                     required=frozenset({Capability.TEXT, Capability.TOOL_CALLING}),
                 )
+                if self.performance is not None:
+                    self.performance.observe_latency("model", (time.perf_counter() - model_started) * 1000)
+                    self.performance.increment("model_calls")
+                    self.performance.add_tokens(input_tokens=response.input_tokens or 0,
+                                                output_tokens=response.output_tokens or 0)
+                    if response.raw.get("streamed"):
+                        self.performance.increment("sse_calls")
+                    elif response.raw.get("stream_fallback"):
+                        self.performance.increment("stream_fallback_calls")
                 if not response.tool_calls:
                     await self.session.finish(success=True)
                     return AgentResult(
@@ -270,6 +293,7 @@ class AgentOrchestrator:
                         await self.session.finish(success=False)
                         return AgentResult("loop_stopped", task, tuple(receipts),
                             reason=loop.reason, session_state=self.session.state.value)
+                    action_started = time.perf_counter()
                     if call.name == "navigate":
                         receipt = await self.browser.navigate(args["url"])
                     elif call.name == "click":
@@ -278,7 +302,22 @@ class AgentOrchestrator:
                         receipt = await self.browser.type_text(args["selector"], args["text"])
                     else:
                         receipt = await self.browser.scroll(args["direction"], args["amount"])
+                    action_ms = (time.perf_counter() - action_started) * 1000
                     receipts.append(receipt)
+                    evaluation = self.self_evaluator.evaluate(receipt, receipt.after)
+                    if self.performance is not None:
+                        self.performance.observe_latency("action_execution", action_ms)
+                        self.performance.increment("actions_total")
+                        self.performance.increment("actions_verified" if evaluation.verified else "actions_unverified")
+                        if len(receipts) == 1:
+                            self.performance.observe_latency("first_action", (time.perf_counter() - task_started) * 1000)
+                    self.visual_memory.remember("action", f"{call.name}: {evaluation.status}",
+                                                receipt.after.dom_fingerprint if receipt.after else "")
+                    if receipt.before is not None and receipt.after is not None:
+                        self.action_predictor.record(receipt.before.dom_fingerprint, call.name,
+                                                     str(target), verified=evaluation.verified)
+                    prediction = self.action_predictor.predict(
+                        receipt.after.dom_fingerprint if receipt.after else "")
                     messages.append({"role": "tool", "tool_call_id": call.id,
                         "content": json.dumps({
                             "status": receipt.status.value,
@@ -288,6 +327,12 @@ class AgentOrchestrator:
                             "before": self._snapshot_payload(receipt.before) if receipt.before else None,
                             "after": self._snapshot_payload(receipt.after) if receipt.after else None,
                             "fast_observation": self.fast_decision.inspect(receipt.after) if receipt.after else None,
+                            "evaluation": {"status": evaluation.status, "verified": evaluation.verified,
+                                           "reason": evaluation.reason},
+                            "next_action_hint": ({"action": prediction.action, "target": prediction.target,
+                                                  "confidence": round(prediction.confidence, 3),
+                                                  "requires_model_confirmation": True}
+                                                 if prediction else None),
                         })})
             await self.session.finish(success=False)
             return AgentResult("limit_reached", task, tuple(receipts),
