@@ -36,7 +36,7 @@ textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:
 .approval{border:1px solid #826c3c;border-radius:12px;padding:12px;margin:10px 0}
 .tabbar{display:flex;gap:8px;margin:18px 0}.tabbar button{flex:1}.tabbar button.active{background:#8df0d2}.tabpanel{display:none}.tabpanel.active{display:block}.liveview{background:#080d16;border:1px solid #35425c;border-radius:14px;overflow:hidden;min-height:220px;display:grid;place-items:center}.liveview img{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain}.live-meta{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;color:#a6b3c9;font-size:13px}
 </style></head><body><div class="brand">◈ OVERMIND / REMOTE BROWSER</div>
-<div class="tabbar"><button id="controlTabButton" class="active" onclick="showTab('control')">Điều khiển</button><button id="liveTabButton" class="secondary" onclick="showTab('live')">◉ Live Browser</button></div>
+<div class="tabbar"><button id="controlTabButton" class="active" onclick="showTab('control')">Điều khiển</button><button id="liveTabButton" class="secondary" onclick="showTab('live')">◉ Live Browser</button><button id="performanceTabButton" class="secondary" onclick="showTab('performance')">Hiệu năng</button></div>
 <main id="controlTab" class="tabpanel active"><h1>Browser Control</h1><div class="muted">Điều khiển browser từ Android, engine chạy trên InstaBox.</div>
 <div class="card"><div class="row"><strong>Trạng thái máy chủ</strong><span class="pill" id="state">Đang kiểm tra…</span></div>
 <p class="muted" id="detail">Đang lấy thông tin hệ thống.</p><button onclick="refresh()">Làm mới trạng thái</button></div>
@@ -53,8 +53,10 @@ textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:
 <div id="approvals"></div></div>
 </main>
 <main id="liveTab" class="tabpanel"><h1>◉ Live Browser</h1><p class="muted">Luồng ảnh JPEG liên tục từ Chromium. Mục tiêu ban đầu: 5 FPS; tốc độ thực tế phụ thuộc máy chủ và trang đang mở.</p><div class="row"><span class="pill" id="liveState">Đang chờ</span><button class="secondary" onclick="startLive()">Kết nối luồng</button><button class="secondary" onclick="stopLive()">Ngắt luồng</button></div><div class="liveview"><img id="liveFrame" alt="Live browser stream" style="display:none"><span id="livePlaceholder" class="muted">Mở tab này để xem trình duyệt đang hoạt động.</span></div><div class="live-meta"><span id="liveFps">Mục tiêu: 5 FPS</span><span id="livePage">Chưa có dữ liệu trang</span></div><p class="muted">Ảnh được gửi qua kết nối MJPEG đã xác thực. Khi ngắt luồng, máy chủ dừng chụp ảnh nền để tiết kiệm tài nguyên.</p></main>
+<main id="performanceTab" class="tabpanel"><h1>Hiệu năng Agent</h1><p class="muted">Số liệu đo tại server. Tab này chỉ tự cập nhật khi đang mở.</p><div class="card"><div class="row"><span class="pill" id="perfMode">Đang tải</span><span class="muted" id="perfUpdated"></span></div><div class="live-meta"><span id="perfFrames">Frames: --</span><span id="perfClients">Clients: --</span><span id="perfAge">Ảnh cuối: --</span></div></div><div class="card"><strong>Độ trễ (ms)</strong><pre id="perfLatency">Chưa có dữ liệu.</pre></div><div class="card"><strong>Hoạt động & token</strong><pre id="perfCounters">Chưa có dữ liệu.</pre></div></main>
 <script>
-function showTab(name){const live=name==='live';document.getElementById('controlTab').classList.toggle('active',!live);document.getElementById('liveTab').classList.toggle('active',live);document.getElementById('controlTabButton').classList.toggle('active',!live);document.getElementById('liveTabButton').classList.toggle('active',live);if(live)startLive();else stopLive()}
+let performanceTimer=null;
+function showTab(name){const live=name==='live',perf=name==='performance';for(const key of ['control','live','performance']){document.getElementById(key+'Tab').classList.toggle('active',name===key);document.getElementById(key+'TabButton').classList.toggle('active',name===key)}if(live)startLive();else stopLive();if(perf){performanceRefresh();if(!performanceTimer)performanceTimer=setInterval(()=>{if(document.getElementById('performanceTab').classList.contains('active'))performanceRefresh()},3000)}else if(performanceTimer){clearInterval(performanceTimer);performanceTimer=null}}
 function startLive(){const img=document.getElementById('liveFrame');if(img.dataset.running==='1')return;img.dataset.running='1';img.style.display='block';document.getElementById('livePlaceholder').style.display='none';document.getElementById('liveState').textContent='Đang kết nối…';img.onerror=()=>{document.getElementById('liveState').textContent='Mất luồng, đang thử lại…';img.dataset.running='0';setTimeout(()=>{if(document.getElementById('liveTab').classList.contains('active'))startLive()},1200)};img.onload=()=>{document.getElementById('liveState').textContent='Đang nhận ảnh live'};img.src='/api/stream.mjpg?ts='+Date.now()}
 function stopLive(){const img=document.getElementById('liveFrame');if(img.dataset.running==='1'){img.dataset.running='0';img.removeAttribute('src')}document.getElementById('liveState').textContent='Đã ngắt luồng'}
 async function api(path,options={}){let r=await fetch(path,{cache:'no-store',...options});let d=await r.json().catch(()=>({error:'Phản hồi máy chủ không hợp lệ.'}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d}
@@ -66,6 +68,7 @@ async function runTask(){let task=document.getElementById('task').value.trim();i
 async function decide(id,approved){try{await api('/api/approvals/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approved})});await agentRefresh()}catch(e){document.getElementById('agentState').textContent=e.message}}
 async function controlTask(action){try{await api('/api/task/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});await agentRefresh()}catch(e){document.getElementById('agentState').textContent=e.message}}
 async function agentRefresh(){try{let d=await api('/api/agent');document.getElementById('agentState').textContent='Trạng thái: '+d.status+(d.session_state?' · '+d.session_state:'');document.getElementById('agentOutput').textContent=JSON.stringify({task:d.task,final_message:d.final_message,reason:d.reason,steps:d.steps},null,2);let box=document.getElementById('approvals');box.replaceChildren();for(let a of (d.pending_approvals||[])){let card=document.createElement('div');card.className='approval';let p=document.createElement('p');p.textContent=a.description+' · '+JSON.stringify(a.arguments);card.appendChild(p);for(let [label,value,cls] of [['Cho phép',true,''],['Từ chối',false,'danger']]){let b=document.createElement('button');b.textContent=label;b.className=cls;b.onclick=()=>decide(a.approval_id,value);card.appendChild(b)}box.appendChild(card)}}catch(e){document.getElementById('agentState').textContent=e.message}}
+async function performanceRefresh(){try{let d=await api('/api/performance'),p=d.agent||{},s=d.stream||{},lat=p.latency_ms||{};document.getElementById('perfMode').textContent=(p.counters?.sse_calls?'SSE đã dùng':'Chưa ghi nhận SSE')+(p.counters?.stream_fallback_calls?' · Có fallback':'');document.getElementById('perfUpdated').textContent='Cập nhật: '+new Date((p.updated_at||Date.now()/1000)*1000).toLocaleTimeString();document.getElementById('perfFrames').textContent='Frames: '+(s.frames??0)+' · mục tiêu '+(s.target_fps??5)+' FPS';document.getElementById('perfClients').textContent='Clients: '+(s.clients??0);document.getElementById('perfAge').textContent='Ảnh cuối: '+(s.last_frame_age_ms>=0?s.last_frame_age_ms+' ms':'chưa có');document.getElementById('perfLatency').textContent=JSON.stringify(lat,null,2);document.getElementById('perfCounters').textContent=JSON.stringify({counters:p.counters||{},tokens:p.tokens||{}},null,2)}catch(e){document.getElementById('perfMode').textContent='Không lấy được số liệu';document.getElementById('perfCounters').textContent=e.message}}
 refresh();agentRefresh();setInterval(agentRefresh,2500);
 </script></body></html>"""
 
@@ -210,6 +213,16 @@ class Handler(BaseHTTPRequestHandler):
                 browser = {"available": False, "error": str(exc), "url": ""}
             stream = BROWSER.stream_stats() if BROWSER else {"clients": 0, "frames": 0, "target_fps": 5, "last_frame_age_ms": -1}
             self.send_json(HTTPStatus.OK, {"authenticated": True, "browser": browser, "stream": stream})
+            return
+        if parsed.path == "/api/performance":
+            if not self.authenticated():
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
+                return
+            agent_metrics = AGENT.performance_status() if AGENT else {}
+            stream_metrics = BROWSER.stream_stats() if BROWSER else {
+                "clients": 0, "frames": 0, "target_fps": 5, "last_frame_age_ms": -1
+            }
+            self.send_json(HTTPStatus.OK, {"agent": agent_metrics, "stream": stream_metrics})
             return
         if parsed.path == "/api/stream.mjpg":
             if not self.authenticated():
