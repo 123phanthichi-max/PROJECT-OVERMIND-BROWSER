@@ -8,6 +8,10 @@ OVERMIND now exposes a bounded `key_sequence` tool. A planner can describe up to
 
 This reduces model round trips and browser queue handoffs. It does not make a slow model fast, guarantee a particular frame rate, or bypass page rendering/network delays.
 
+## Canvas pointer input
+
+The `canvas_click` tool accepts normalized coordinates from 0 to 1 and maps them into the first visible HTML canvas. It never sends arbitrary viewport coordinates and fails closed when no visible canvas with usable bounds exists. The result remains unverified until a later observation or task-specific postcondition confirms the intended effect.
+
 ## Research notes
 
 - OpenAI's Skydive announcement describes a continuously streamed desktop video feed rather than a screenshot-request / screenshot-response loop. Its stated goal is to let the model perceive changes while actions are in progress. The announcement also says app rendering and service response times remain limiting factors: https://openai.com/index/meet-skydive/
