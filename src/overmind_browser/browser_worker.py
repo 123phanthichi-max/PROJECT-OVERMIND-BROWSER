@@ -30,6 +30,7 @@ class _Job:
     payload: dict
     future: Future
     expires_at: float | None = None
+    enqueued_at: float = 0.0
 
 
 def public_http_url(url: str) -> tuple[bool, str]:
@@ -64,6 +65,9 @@ class BrowserWorker:
     def __init__(self) -> None:
         self._jobs: queue.Queue[_Job | None] = queue.Queue(maxsize=64)
         self._queue_rejected = 0
+        self._queue_wait_total_ms = 0.0
+        self._queue_wait_samples = 0
+        self._queue_wait_max_ms = 0.0
         self._thread = threading.Thread(target=self._run, name="overmind-browser", daemon=True)
         self._ready = threading.Event()
         self._state = {"available": False, "running": False, "url": "", "title": "",
@@ -142,6 +146,7 @@ class BrowserWorker:
                 continue
             if job is None:
                 break
+            self._record_queue_wait(max(0.0, (time.monotonic() - job.enqueued_at) * 1000))
             try:
                 if job.expires_at is not None and time.monotonic() > job.expires_at:
                     raise TimeoutError("Browser action expired in the queue; stale action discarded.")
@@ -360,11 +365,18 @@ class BrowserWorker:
         future: Future = Future()
         expires_at = time.monotonic() + queue_ttl if queue_ttl is not None else None
         try:
-            self._jobs.put_nowait(_Job(name, payload or {}, future, expires_at))
+            self._jobs.put_nowait(_Job(name, payload or {}, future, expires_at, time.monotonic()))
         except queue.Full:
             self._queue_rejected += 1
             raise RuntimeError("Browser action queue is full; action rejected.") from None
         return future.result(timeout=timeout)
+
+    def _record_queue_wait(self, wait_ms: float) -> None:
+        """Record time spent waiting in the single-threaded browser job queue."""
+        with self._stream_condition:
+            self._queue_wait_total_ms += wait_ms
+            self._queue_wait_samples += 1
+            self._queue_wait_max_ms = max(self._queue_wait_max_ms, wait_ms)
 
     def _publish_frame(self, frame: bytes, captured_at: float, capture_seconds: float) -> None:
         with self._stream_condition:
@@ -409,7 +421,14 @@ class BrowserWorker:
                     "last_frame_age_ms": round(age_ms, 1),
                     "action_queue_depth": jobs.qsize() if jobs is not None else 0,
                     "action_queue_capacity": jobs.maxsize if jobs is not None else 64,
-                    "action_queue_rejected": getattr(self, "_queue_rejected", 0)}
+                    "action_queue_rejected": getattr(self, "_queue_rejected", 0),
+                    "action_queue_wait_ms": round(
+                        self._queue_wait_total_ms / self._queue_wait_samples, 2
+                    ) if getattr(self, "_queue_wait_samples", 0) else 0.0,
+                    "action_queue_wait_max_ms": round(
+                        getattr(self, "_queue_wait_max_ms", 0.0), 2
+                    ),
+                    "action_queue_wait_samples": getattr(self, "_queue_wait_samples", 0)}
 
     def subscribe_stream(self) -> None:
         with self._stream_condition:
