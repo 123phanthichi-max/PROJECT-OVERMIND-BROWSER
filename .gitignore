@@ -1,0 +1,7 @@
+.venv/
+.overmind/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+app/build/
+.gradle/

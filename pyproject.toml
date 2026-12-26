@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "overmind-browser"
+version = "0.1.0"
+description = "A fault-aware hybrid browser control core for PROJECT-OVERMIND"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.scripts]
+overmind-browser = "overmind_browser.server:main"
+
+[project.optional-dependencies]
+browser = ["playwright>=1.50,<2"]
+vision = ["Pillow>=10.1"]
+test = ["pytest>=8.0", "pytest-asyncio>=0.24", "Pillow>=10.1"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
