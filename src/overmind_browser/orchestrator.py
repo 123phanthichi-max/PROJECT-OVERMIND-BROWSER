@@ -384,7 +384,8 @@ class AgentOrchestrator:
                 model_started = time.perf_counter()
                 vision_images = await self._vision_images()
                 visual_state = None
-                if vision_images:
+                if vision_images and model_turns > 1:
+                    # The first agent turn already receives the image; avoid a duplicate vision call.
                     visual_started = time.perf_counter()
                     visual_state = await asyncio.to_thread(
                         self.visual_state_extractor.extract, self.router, vision_images[0].data,
