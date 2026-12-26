@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import time
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,8 +34,10 @@ button.secondary{background:#35425c;color:#fff}button.danger{background:#a94c50;
 input,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #35425c;background:#101827;color:#fff;margin:8px 0}
 textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101827;padding:12px;border-radius:10px;color:#c9d6eb}
 .approval{border:1px solid #826c3c;border-radius:12px;padding:12px;margin:10px 0}
+.tabbar{display:flex;gap:8px;margin:18px 0}.tabbar button{flex:1}.tabbar button.active{background:#8df0d2}.tabpanel{display:none}.tabpanel.active{display:block}.liveview{background:#080d16;border:1px solid #35425c;border-radius:14px;overflow:hidden;min-height:220px;display:grid;place-items:center}.liveview img{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain}.live-meta{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;color:#a6b3c9;font-size:13px}
 </style></head><body><div class="brand">◈ OVERMIND / REMOTE BROWSER</div>
-<h1>Browser Control</h1><div class="muted">Điều khiển browser từ Android, engine chạy trên InstaBox.</div>
+<div class="tabbar"><button id="controlTabButton" class="active" onclick="showTab('control')">Điều khiển</button><button id="liveTabButton" class="secondary" onclick="showTab('live')">◉ Live Browser</button></div>
+<main id="controlTab" class="tabpanel active"><h1>Browser Control</h1><div class="muted">Điều khiển browser từ Android, engine chạy trên InstaBox.</div>
 <div class="card"><div class="row"><strong>Trạng thái máy chủ</strong><span class="pill" id="state">Đang kiểm tra…</span></div>
 <p class="muted" id="detail">Đang lấy thông tin hệ thống.</p><button onclick="refresh()">Làm mới trạng thái</button></div>
 <div class="card"><strong>Browser Engine</strong><p class="muted" id="engine">Đang kiểm tra engine…</p>
@@ -48,7 +51,12 @@ textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:
 <div class="row"><button id="run" onclick="runTask()">Chạy nhiệm vụ</button><button class="secondary" onclick="controlTask('pause')">Tạm dừng</button><button class="secondary" onclick="controlTask('resume')">Tiếp tục</button><button class="danger" onclick="controlTask('cancel')">Hủy</button><button class="secondary" onclick="agentRefresh()">Cập nhật</button></div>
 <p class="muted" id="agentState">Chưa có nhiệm vụ.</p><pre id="agentOutput">Agent đang chờ.</pre>
 <div id="approvals"></div></div>
+</main>
+<main id="liveTab" class="tabpanel"><h1>◉ Live Browser</h1><p class="muted">Luồng ảnh JPEG liên tục từ Chromium. Mục tiêu ban đầu: 5 FPS; tốc độ thực tế phụ thuộc máy chủ và trang đang mở.</p><div class="row"><span class="pill" id="liveState">Đang chờ</span><button class="secondary" onclick="startLive()">Kết nối luồng</button><button class="secondary" onclick="stopLive()">Ngắt luồng</button></div><div class="liveview"><img id="liveFrame" alt="Live browser stream" style="display:none"><span id="livePlaceholder" class="muted">Mở tab này để xem trình duyệt đang hoạt động.</span></div><div class="live-meta"><span id="liveFps">Mục tiêu: 5 FPS</span><span id="livePage">Chưa có dữ liệu trang</span></div><p class="muted">Ảnh được gửi qua kết nối MJPEG đã xác thực. Khi ngắt luồng, máy chủ dừng chụp ảnh nền để tiết kiệm tài nguyên.</p></main>
 <script>
+function showTab(name){const live=name==='live';document.getElementById('controlTab').classList.toggle('active',!live);document.getElementById('liveTab').classList.toggle('active',live);document.getElementById('controlTabButton').classList.toggle('active',!live);document.getElementById('liveTabButton').classList.toggle('active',live);if(live)startLive();else stopLive()}
+function startLive(){const img=document.getElementById('liveFrame');if(img.dataset.running==='1')return;img.dataset.running='1';img.style.display='block';document.getElementById('livePlaceholder').style.display='none';document.getElementById('liveState').textContent='Đang kết nối…';img.onerror=()=>{document.getElementById('liveState').textContent='Mất luồng, đang thử lại…';img.dataset.running='0';setTimeout(()=>{if(document.getElementById('liveTab').classList.contains('active'))startLive()},1200)};img.onload=()=>{document.getElementById('liveState').textContent='Đang nhận ảnh live'};img.src='/api/stream.mjpg?ts='+Date.now()}
+function stopLive(){const img=document.getElementById('liveFrame');if(img.dataset.running==='1'){img.dataset.running='0';img.removeAttribute('src')}document.getElementById('liveState').textContent='Đã ngắt luồng'}
 async function api(path,options={}){let r=await fetch(path,{cache:'no-store',...options});let d=await r.json().catch(()=>({error:'Phản hồi máy chủ không hợp lệ.'}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d}
 async function refresh(){try{let d=await api('/api/status');document.getElementById('state').textContent='PAIRED';document.getElementById('detail').textContent='Server online · '+(d.browser.available?'Browser ready':'Browser unavailable');document.getElementById('engine').textContent=d.browser.available?'Playwright Chromium sẵn sàng':'Engine chưa sẵn sàng: '+d.browser.error;document.getElementById('page').textContent=d.browser.url||'Chưa mở trang nào.'}catch(e){document.getElementById('state').textContent='OFFLINE';document.getElementById('detail').textContent=e.message}}
 async function navigate(){try{let d=await api('/api/navigate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:document.getElementById('url').value})});document.getElementById('page').textContent=d.url||d.status||'Hoàn tất';refresh()}catch(e){document.getElementById('page').textContent=e.message}}
@@ -200,7 +208,38 @@ class Handler(BaseHTTPRequestHandler):
                     "available": False, "error": "Browser worker not initialized.", "url": ""}
             except Exception as exc:
                 browser = {"available": False, "error": str(exc), "url": ""}
-            self.send_json(HTTPStatus.OK, {"authenticated": True, "browser": browser})
+            stream = BROWSER.stream_stats() if BROWSER else {"clients": 0, "frames": 0, "target_fps": 5, "last_frame_age_ms": -1}
+            self.send_json(HTTPStatus.OK, {"authenticated": True, "browser": browser, "stream": stream})
+            return
+        if parsed.path == "/api/stream.mjpg":
+            if not self.authenticated():
+                self.send_body(HTTPStatus.UNAUTHORIZED, b"Unauthorized.", "text/plain; charset=utf-8")
+                return
+            if BROWSER is None:
+                self.send_body(HTTPStatus.SERVICE_UNAVAILABLE, b"Browser unavailable.", "text/plain; charset=utf-8")
+                return
+            BROWSER.start_stream()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Connection", "close")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            last_sequence = -1
+            try:
+                while True:
+                    frame, sequence, captured_at = BROWSER.latest_frame()
+                    if frame is not None and sequence != last_sequence:
+                        part = (b"--frame\\r\\nContent-Type: image/jpeg\\r\\nContent-Length: " +
+                                str(len(frame)).encode("ascii") + b"\\r\\n\\r\\n" + frame + b"\\r\\n")
+                        self.wfile.write(part)
+                        self.wfile.flush()
+                        last_sequence = sequence
+                    time.sleep(0.02)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                BROWSER.stop_stream()
             return
         if parsed.path == "/api/screenshot":
             if not self.authenticated():
