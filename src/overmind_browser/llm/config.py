@@ -10,7 +10,7 @@ def router_from_env(*, variable: str = "OVERMIND_LLM_ROUTES",
                     max_fallbacks: int = 1) -> ModelRouter:
     """Build routes from JSON config; API keys are referenced by env-var name only.
 
-    Each route: provider, name, model, api_key_env, capabilities, priority, base_url.
+    Remote routes require api_key_env. local_openai_compatible permits no key only for localhost or a literal loopback IP.
     """
     raw = os.environ.get(variable, "")
     if not raw:
@@ -31,29 +31,36 @@ def router_from_env(*, variable: str = "OVERMIND_LLM_ROUTES",
             continue
         try:
             kind, name = spec["provider"], spec["name"]
-            model, key_env = spec["model"], spec["api_key_env"]
-            if not all(isinstance(v, str) and v.strip() for v in (kind, name, model, key_env)):
-                raise ValueError("provider, name, model and api_key_env must be non-empty strings")
-            key = os.environ.get(key_env)
-            if not key:
-                raise ValueError(f"Missing API key environment variable: {key_env}")
+            model = spec["model"]
+            if not all(isinstance(v, str) and v.strip() for v in (kind, name, model)):
+                raise ValueError("provider, name and model must be non-empty strings")
+            key_env = spec.get("api_key_env")
+            if key_env is not None and (not isinstance(key_env, str) or not key_env.strip()):
+                raise ValueError("api_key_env must be a non-empty string when provided")
+            key = os.environ.get(key_env) if key_env else None
+            if kind != "local_openai_compatible" and not key:
+                raise ValueError(f"Missing API key environment variable: {key_env or 'api_key_env'}")
+            if kind == "local_openai_compatible" and key:
+                raise ValueError("local_openai_compatible must not be configured with an API key")
             features = frozenset(Capability(value) for value in spec.get("capabilities", ["text"]))
             caps = ProviderCapabilities(features)
             timeout = float(spec.get("timeout", 60))
             if timeout <= 0:
                 raise ValueError("timeout must be positive")
             base_url = spec.get("base_url")
-            if base_url is not None and (
-                not isinstance(base_url, str) or not base_url.startswith("https://")
-            ):
-                raise ValueError("Provider base_url must use HTTPS")
-            if kind == "openai_compatible":
-                if base_url is None:
-                    raise ValueError("openai_compatible routes require an HTTPS base_url")
+            if kind in {"openai_compatible", "local_openai_compatible"}:
+                if not isinstance(base_url, str) or not base_url:
+                    raise ValueError("OpenAI-compatible routes require base_url")
+                if kind == "openai_compatible" and not base_url.startswith("https://"):
+                    raise ValueError("Remote provider base_url must use HTTPS")
                 adapter = OpenAICompatibleAdapter(name=name, api_key=key, base_url=base_url,
                     capabilities=ProviderCapabilities(frozenset({
                         Capability.TEXT, Capability.VISION, Capability.TOOL_CALLING,
                         Capability.JSON_MODE})), timeout=timeout)
+            elif base_url is not None and (
+                not isinstance(base_url, str) or not base_url.startswith("https://")
+            ):
+                raise ValueError("Provider base_url must use HTTPS")
             elif kind == "anthropic":
                 adapter = AnthropicAdapter(api_key=key, base_url=base_url or
                     "https://api.anthropic.com", timeout=timeout)
