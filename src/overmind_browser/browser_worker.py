@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import math
 import queue
 import socket
 import threading
@@ -412,7 +413,7 @@ class BrowserWorker:
                 age_samples.append(max(0.0, frame_age_ms))
             self._stream_skipped_frames = getattr(self, "_stream_skipped_frames", 0) + max(0, skipped_frames)
             ordered_ages = sorted(age_samples) if age_samples else []
-            age_p95 = ordered_ages[min(len(ordered_ages) - 1, int((len(ordered_ages) - 1) * 0.95))] if ordered_ages else 0.0
+            age_p95 = ordered_ages[max(0, math.ceil(len(ordered_ages) * 0.95) - 1)] if ordered_ages else 0.0
             self._stream_stats.update({
                 "send_fps": round(send_fps, 2), "send_ms": round(send_ms, 1),
                 "send_max_ms": round(max(self._stream_stats["send_max_ms"], send_ms), 1),
