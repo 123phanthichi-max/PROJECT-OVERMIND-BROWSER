@@ -101,6 +101,10 @@ def test_api_status_requires_pairing(monkeypatch):
         response = conn.getresponse()
         response.read()
         assert response.status == 401
+        conn.request("GET", "/api/stream.mjpg")
+        stream = conn.getresponse()
+        stream.read()
+        assert stream.status == 401
         conn.close()
     finally:
         server.shutdown()
