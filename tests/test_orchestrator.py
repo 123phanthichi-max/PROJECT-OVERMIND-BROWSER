@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from overmind_browser.llm import LLMResponse, ToolCall
 from overmind_browser.models import ActionReceipt, ActionStatus, BrowserSnapshot
+from overmind_browser.cognition import VisualEntity, VisualState
 from overmind_browser.orchestrator import AgentLimits, AgentOrchestrator
 from overmind_browser.session import SessionState, TaskSession
 
@@ -363,3 +365,64 @@ async def test_agent_rejects_canvas_coordinates_outside_normalized_bounds():
     assert result.status == "completed"
     assert browser.calls == []
     assert result.steps == ()
+
+
+
+@pytest.mark.asyncio
+async def test_visual_reflex_executor_dispatches_only_opt_in_game_intents_through_worker():
+    router = FakeRouter([])
+    browser = FakeBrowser()
+    agent = AgentOrchestrator(router, browser)
+    await agent.session.start()
+    state = VisualState(
+        scene_summary="game",
+        entities=(
+            VisualEntity("player", "player", 0.4, 0.5, 0.99),
+            VisualEntity("near hazard", "hazard", 0.5, 0.5, 0.99),
+        ),
+    )
+    receipts = []
+    telemetry = {
+        "action_execution_ms": 0.0,
+        "first_action_latency_ms": None,
+    }
+    started = time.perf_counter()
+    await agent._execute_reflex_proposal(
+        state, observed_at=time.monotonic(), task="Play the game and avoid hazards",
+        receipts=receipts, telemetry=telemetry, task_started=started,
+    )
+    assert len(browser.calls) == 1
+    assert browser.calls[0][0] == "key_sequence"
+    assert browser.calls[0][1][0]["hold_ms"] == 120
+    assert len(receipts) == 1
+    assert receipts[0].status is ActionStatus.EXECUTED_UNVERIFIED
+    assert telemetry["reflex_actions"] == 1
+    assert telemetry["last_reflex_priority"] == 80
+    assert agent.visual_reflex_policy.stats()["burst"] == 1
+
+
+@pytest.mark.asyncio
+async def test_visual_reflex_executor_does_not_dispatch_for_ordinary_browsing_or_paused_session():
+    browser = FakeBrowser()
+    agent = AgentOrchestrator(FakeRouter([]), browser)
+    await agent.session.start()
+    state = VisualState(
+        scene_summary="game",
+        entities=(
+            VisualEntity("player", "player", 0.4, 0.5, 0.99),
+            VisualEntity("near hazard", "hazard", 0.5, 0.5, 0.99),
+        ),
+    )
+    receipts = []
+    telemetry = {"action_execution_ms": 0.0, "first_action_latency_ms": None}
+    await agent._execute_reflex_proposal(
+        state, observed_at=time.monotonic(), task="Summarize this webpage",
+        receipts=receipts, telemetry=telemetry, task_started=time.perf_counter(),
+    )
+    await agent.session.pause()
+    await agent._execute_reflex_proposal(
+        state, observed_at=time.monotonic(), task="Play the game",
+        receipts=receipts, telemetry=telemetry, task_started=time.perf_counter(),
+    )
+    assert browser.calls == []
+    assert receipts == []
