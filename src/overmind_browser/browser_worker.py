@@ -231,8 +231,8 @@ class BrowserWorker:
                             bounds = canvas.bounding_box()
                             if not bounds or bounds["width"] <= 0 or bounds["height"] <= 0:
                                 raise RuntimeError("No visible canvas with usable bounds was found.")
-                            page.mouse.click(bounds["x"] + x * bounds["width"],
-                                             bounds["y"] + y * bounds["height"])
+                            page.mouse.click(bounds["x"] + min(0.999, max(0.001, x)) * bounds["width"],
+                                             bounds["y"] + min(0.999, max(0.001, y)) * bounds["height"])
                             after = snapshot_now()
                             result = executed_unverified("canvas_click", before, after)
                         elif job.name == "agent_key_sequence":
