@@ -5,6 +5,7 @@ import ipaddress
 import queue
 import socket
 import threading
+import time
 from concurrent.futures import Future
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -54,6 +55,11 @@ class BrowserWorker:
         self._ready = threading.Event()
         self._state = {"available": False, "running": False, "url": "", "title": "",
                        "error": "Browser engine has not started."}
+        self._frame_lock = threading.Lock()
+        self._latest_frame: bytes | None = None
+        self._frame_sequence = 0
+        self._frame_captured_at = 0.0
+        self._stream_clients = 0
         self._thread.start()
         self._ready.wait(timeout=8)
 
@@ -72,7 +78,22 @@ class BrowserWorker:
                                error=f"{type(exc).__name__}: {exc}")
         self._ready.set()
         while True:
-            job = self._jobs.get()
+            try:
+                job = self._jobs.get(timeout=0.2)
+            except queue.Empty:
+                with self._frame_lock:
+                    streaming = self._stream_clients > 0
+                if streaming and page is not None and self._state["available"]:
+                    try:
+                        frame = page.screenshot(type="jpeg", quality=58,
+                                                animations="disabled", full_page=False)
+                        with self._frame_lock:
+                            self._latest_frame = frame
+                            self._frame_sequence += 1
+                            self._frame_captured_at = time.monotonic()
+                    except Exception:
+                        pass
+                continue
             if job is None:
                 break
             try:
@@ -179,6 +200,9 @@ class BrowserWorker:
                     self._state.update(url=page.url, title=page.title())
                 elif job.name == "screenshot":
                     result = page.screenshot(type="png", full_page=False)
+                elif job.name == "agent_screenshot":
+                    result = page.screenshot(type="jpeg", quality=60,
+                                             animations="disabled", full_page=False)
                 else:
                     raise ValueError("Unknown browser command.")
                 job.future.set_result(result)
@@ -207,6 +231,26 @@ class BrowserWorker:
         future: Future = Future()
         self._jobs.put(_Job(name, payload or {}, future))
         return future.result(timeout=timeout)
+
+    def start_stream(self) -> None:
+        with self._frame_lock:
+            self._stream_clients += 1
+
+    def stop_stream(self) -> None:
+        with self._frame_lock:
+            self._stream_clients = max(0, self._stream_clients - 1)
+
+    def latest_frame(self) -> tuple[bytes | None, int, float]:
+        """Return the newest cached JPEG without queuing work on the Playwright thread."""
+        with self._frame_lock:
+            return self._latest_frame, self._frame_sequence, self._frame_captured_at
+
+    def stream_stats(self) -> dict[str, int | float]:
+        with self._frame_lock:
+            age_ms = (max(0.0, time.monotonic() - self._frame_captured_at) * 1000
+                      if self._frame_captured_at else -1.0)
+            return {"clients": self._stream_clients, "frames": self._frame_sequence,
+                    "target_fps": 5, "last_frame_age_ms": round(age_ms, 1)}
 
     def close(self) -> None:
         self._jobs.put(None)
