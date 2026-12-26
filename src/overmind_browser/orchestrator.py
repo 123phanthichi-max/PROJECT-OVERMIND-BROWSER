@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable, Mapping
 
 from .llm import Capability, ImageInput, LLMRequest, ModelRouter, ToolCall, ToolDefinition
 from .models import ActionReceipt, BrowserSnapshot
-from .reflex import LoopGuard
+from .reflex import FastDecision, LoopGuard
 from .session import SessionCancelled, SessionState, TaskSession
 
 Approval = Callable[[str, Mapping[str, Any]], Awaitable[bool]]
@@ -90,6 +90,7 @@ class AgentOrchestrator:
         self.session = session or TaskSession()
         self.approval = approval
         self.loop_guard = loop_guard or LoopGuard()
+        self.fast_decision = FastDecision()
 
     @staticmethod
     def _sensitive(call: ToolCall) -> bool:
@@ -173,6 +174,8 @@ class AgentOrchestrator:
             await self.session.start()
         elif self.session.state is not SessionState.RUNNING:
             raise RuntimeError(f"Agent session is not runnable: {self.session.state}.")
+        initial_snapshot = await self.browser.snapshot()
+        initial_fast_state = self.fast_decision.inspect(initial_snapshot)
         messages: list[Mapping[str, Any]] = [
             {"role": "system", "content": (
                 "You are a cautious browser agent. Use only the provided tools. "
@@ -188,7 +191,8 @@ class AgentOrchestrator:
             )},
             {"role": "user", "content": (
                 f"Task: {task}\nCurrent page: " +
-                json.dumps(self._snapshot_payload(await self.browser.snapshot()))
+                json.dumps({"page": self._snapshot_payload(initial_snapshot),
+                            "fast_observation": initial_fast_state})
             )},
         ]
         receipts: list[ActionReceipt] = []
@@ -251,7 +255,8 @@ class AgentOrchestrator:
                         snapshot = await self.browser.snapshot()
                         messages.append({"role": "tool", "tool_call_id": call.id,
                             "content": json.dumps({"status": "observed",
-                                "page": self._snapshot_payload(snapshot)})})
+                                "page": self._snapshot_payload(snapshot),
+                                "fast_observation": self.fast_decision.inspect(snapshot)})})
                         continue
 
                     before = await self.browser.snapshot()
@@ -282,6 +287,7 @@ class AgentOrchestrator:
                             "reason": receipt.reason,
                             "before": self._snapshot_payload(receipt.before) if receipt.before else None,
                             "after": self._snapshot_payload(receipt.after) if receipt.after else None,
+                            "fast_observation": self.fast_decision.inspect(receipt.after) if receipt.after else None,
                         })})
             await self.session.finish(success=False)
             return AgentResult("limit_reached", task, tuple(receipts),
