@@ -14,8 +14,7 @@ def make_worker() -> BrowserWorker:
     worker._latest_frame_at = 0.0
     worker._frame_sequence = 0
     worker._stream_frame_times = deque(maxlen=60)
-    worker._stream_send_times = deque(maxlen=60)
-    worker._stream_stats = {
+    worker._stream_send_times = deque(maxlen=60)\n    worker._stream_frame_age_samples = deque(maxlen=120)\n    worker._stream_skipped_frames = 0\n    worker._stream_stats = {
         "fps": 0.0, "frames": 0, "capture_errors": 0,
         "capture_ms": 0.0, "frame_gap_ms": 0.0, "frame_bytes": 0,
         "send_fps": 0.0, "send_ms": 0.0, "send_max_ms": 0.0,
@@ -41,7 +40,7 @@ def test_stream_subscriber_receives_latest_frame_and_disconnect_clears_it() -> N
     worker = make_worker()
     worker.subscribe_stream()
     worker._publish_frame(b"jpeg", 10.0, 0.01)
-    assert worker.wait_for_frame(0, timeout=0.01) == (1, b"jpeg")
+    item = worker.wait_for_frame(0, timeout=0.01)\n    assert item is not None\n    assert item[:2] == (1, b"jpeg")\n    assert item[2] == 10.0
     worker.unsubscribe_stream()
     assert worker.stream_stats()["clients"] == 0
     assert worker.wait_for_frame(0, timeout=0.01) is None
@@ -68,9 +67,8 @@ def test_stream_handler_writes_frames_without_time_shadowing() -> None:
         def wait_for_frame(self, sequence, timeout):
             if sequence >= 2:
                 raise BrokenPipeError()
-            return sequence + 1, b"jpeg-frame"
-        def record_stream_delivery(self, size, elapsed):
-            self.sent.append(size)
+            return sequence + 1, b"jpeg-frame", 123.0
+        def record_stream_delivery(self, size, elapsed, **kwargs):\n            self.sent.append((size, kwargs))
         def unsubscribe_stream(self):
             self.unsubscribed = True
 
@@ -97,8 +95,7 @@ def test_stream_handler_writes_frames_without_time_shadowing() -> None:
         server.BROWSER = previous
     assert request.status == 200
     assert len(request.wfile.payloads) == 2
-    assert all(b"image/jpeg" in part and b"jpeg-frame" in part for part in request.wfile.payloads)
-    assert browser.unsubscribed
+    assert all(b"image/jpeg" in part and b"jpeg-frame" in part for part in request.wfile.payloads)\n    assert browser.sent[0][1]["frame_age_ms"] >= 0\n    assert browser.unsubscribed
 
 
 def test_cdp_capture_uses_fast_jpeg_and_decodes_bytes() -> None:
@@ -122,3 +119,4 @@ def test_cdp_capture_uses_fast_jpeg_and_decodes_bytes() -> None:
     assert cdp.params["quality"] == 60
     assert cdp.params["optimizeForSpeed"] is True
     assert cdp.params["captureBeyondViewport"] is False
+\n\ndef test_stream_delivery_tracks_frame_age_and_skipped_frames() -> None:\n    worker = make_worker()\n    worker.record_stream_delivery(1000, 0.01, frame_age_ms=42.5, skipped_frames=3)\n    worker.record_stream_delivery(900, 0.02, frame_age_ms=60.0, skipped_frames=2)\n    stats = worker.stream_stats()\n    assert stats["delivered_frame_age_ms"] == 60.0\n    assert stats["delivered_frame_age_p95_ms"] == 42.5 or stats["delivered_frame_age_p95_ms"] == 60.0\n    assert stats["skipped_frames"] == 5\n
