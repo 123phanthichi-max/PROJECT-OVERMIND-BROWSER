@@ -79,7 +79,18 @@ GET_PAGE_STATE = ToolDefinition(
 KEY_PRESS = ToolDefinition("key_press", "Press one supported key once.", {"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":False})
 KEY_DOWN = ToolDefinition("key_down", "Hold one key briefly; automatically released after 50-1200 ms.", {"type":"object","properties":{"key":{"type":"string"},"hold_ms":{"type":"integer","minimum":50,"maximum":1200}},"required":["key","hold_ms"],"additionalProperties":False})
 KEY_UP = ToolDefinition("key_up", "Release a key immediately.", {"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":False})
-TOOLS = (NAVIGATE, CLICK, TYPE_TEXT, SCROLL, GET_PAGE_STATE, KEY_PRESS, KEY_DOWN, KEY_UP)
+KEY_SEQUENCE = ToolDefinition(
+    "key_sequence",
+    "Run a short ordered movement-key sequence in one browser-worker round trip. Use only arrows, WASD or Space; each step releases its keys before the next step.",
+    {"type": "object", "properties": {"steps": {"type": "array", "minItems": 1, "maxItems": 8,
+      "items": {"type": "object", "properties": {
+        "keys": {"type": "array", "minItems": 1, "maxItems": 4,
+          "items": {"type": "string", "enum": ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d", "Space"]}},
+        "hold_ms": {"type": "integer", "minimum": 30, "maximum": 500}},
+        "required": ["keys", "hold_ms"], "additionalProperties": False}}},
+      "required": ["steps"], "additionalProperties": False},
+)
+TOOLS = (NAVIGATE, CLICK, TYPE_TEXT, SCROLL, GET_PAGE_STATE, KEY_PRESS, KEY_DOWN, KEY_UP, KEY_SEQUENCE)
 _TOOL_MAP = {tool.name: tool for tool in TOOLS}
 _SENSITIVE_CLICK_WORDS = (
     "submit", "delete", "remove", "purchase", "checkout", "payment", "pay",
@@ -136,7 +147,7 @@ class AgentOrchestrator:
             "navigate": {"url"}, "click": {"selector"},
             "type_text": {"selector", "text"}, "scroll": {"direction", "amount"},
             "get_page_state": set(), "key_press": {"key"}, "key_up": {"key"},
-            "key_down": {"key", "hold_ms"},
+            "key_down": {"key", "hold_ms"}, "key_sequence": {"steps"},
         }[call.name]
         if set(args) != expected:
             raise ValueError(f"Invalid arguments for {call.name}.")
@@ -158,6 +169,28 @@ class AgentOrchestrator:
             if direction not in {"up", "down"} or not isinstance(amount, int) or isinstance(amount, bool) or not 1 <= amount <= 1000:
                 raise ValueError("scroll requires direction up/down and integer amount 1-1000.")
             return {"direction": direction, "amount": amount}
+        if call.name == "key_sequence":
+            steps = args["steps"]
+            allowed_movement = {"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d", "Space"}
+            if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+                raise ValueError("key_sequence requires 1-8 steps.")
+            normalized = []
+            total_ms = 0
+            for step in steps:
+                if not isinstance(step, dict) or set(step) != {"keys", "hold_ms"}:
+                    raise ValueError("Each key_sequence step requires only keys and hold_ms.")
+                keys, hold_ms = step["keys"], step["hold_ms"]
+                if (not isinstance(keys, list) or not 1 <= len(keys) <= 4 or
+                    any(not isinstance(key, str) or key not in allowed_movement for key in keys) or
+                    len(set(keys)) != len(keys)):
+                    raise ValueError("Movement steps accept 1-4 unique arrow/WASD/Space keys.")
+                if not isinstance(hold_ms, int) or isinstance(hold_ms, bool) or not 30 <= hold_ms <= 500:
+                    raise ValueError("Each movement hold must be 30-500 ms.")
+                total_ms += hold_ms
+                normalized.append({"keys": list(keys), "hold_ms": hold_ms})
+            if total_ms > 2000:
+                raise ValueError("A movement sequence cannot exceed 2000 ms total.")
+            return {"steps": normalized}
         if call.name in {"key_press", "key_up", "key_down"}:
             key = args.get("key")
             allowed = {"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "Escape", "Shift", "Control", "Alt", "Tab", "Backspace", "Delete", "Home", "End", "PageUp", "PageDown"}
@@ -226,6 +259,7 @@ class AgentOrchestrator:
             target = args.get("url", args.get("selector", ""))
             if call.name == "scroll": target = f"{args['direction']}:{args['amount']}"
             elif call.name == "type_text": target = f"{args['selector']}:{args['text']}"
+            elif call.name == "key_sequence": target = json.dumps(args["steps"], sort_keys=True)
             elif call.name in {"key_press", "key_down", "key_up"}: target = f"{args['key']}:{args.get('hold_ms', 0)}"
             loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
             if loop.should_stop:
@@ -238,6 +272,7 @@ class AgentOrchestrator:
             elif call.name == "scroll": receipt = await self.browser.scroll(args["direction"], args["amount"])
             elif call.name == "key_press": receipt = await self.browser.key_press(args["key"])
             elif call.name == "key_down": receipt = await self.browser.key_down(args["key"], args["hold_ms"])
+            elif call.name == "key_sequence": receipt = await self.browser.key_sequence(args["steps"])
             else: receipt = await self.browser.key_up(args["key"])
             action_ms = (time.perf_counter() - started) * 1000
             telemetry["action_execution_ms"] += action_ms
@@ -436,6 +471,8 @@ class AgentOrchestrator:
                         receipt = await self.browser.key_press(args["key"])
                     elif call.name == "key_down":
                         receipt = await self.browser.key_down(args["key"], args["hold_ms"])
+                    elif call.name == "key_sequence":
+                        receipt = await self.browser.key_sequence(args["steps"])
                     else:
                         receipt = await self.browser.key_up(args["key"])
                     action_ms = (time.perf_counter() - action_started) * 1000
