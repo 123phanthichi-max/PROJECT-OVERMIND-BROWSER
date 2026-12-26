@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from overmind_browser.cognition import (
-    ActionPredictor, AgentRole, MultiAgentCoordinator, PerformanceMonitor,
+    ActionPredictor, AgentRole, FramePerceptionLoop, MultiAgentCoordinator, PerformanceMonitor,
     RoleOutput, SelfEvaluator, VisualMemory, VisualReactionEngine,
 )
 from overmind_browser.models import ActionReceipt, ActionStatus, BrowserSnapshot
@@ -109,3 +109,68 @@ def test_visual_reaction_exposes_session_counters_and_reset():
         "emitted": 0,
         "stable_observations": 0,
     }
+
+
+def test_frame_perception_loop_observes_new_frames_without_model_calls():
+    import threading
+    import time
+
+    class Worker:
+        def __init__(self):
+            self.frames = [(1, b"frame-a", time.monotonic()),
+                           (2, b"frame-b", time.monotonic())]
+            self.lock = threading.Lock()
+
+        def latest_frame(self):
+            return b"", 0, 0.0
+
+        def wait_for_frame(self, after_sequence, timeout):
+            with self.lock:
+                for item in self.frames:
+                    if item[0] > after_sequence:
+                        self.frames.remove(item)
+                        return item
+            time.sleep(min(timeout, 0.01))
+            return None
+
+    worker = Worker()
+    monitor = PerformanceMonitor()
+    loop = FramePerceptionLoop(worker, monitor, wait_timeout=0.01)
+    loop.start()
+    deadline = time.monotonic() + 1
+    while monitor.as_dict()["counters"].get("perception_frames", 0) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    loop.stop()
+    counters = monitor.as_dict()["counters"]
+    assert counters["perception_frames"] == 2
+    assert counters["perception_frame_changes"] == 2
+    assert counters.get("perception_loop_errors", 0) == 0
+
+
+def test_frame_perception_loop_rejects_stale_frames():
+    import time
+
+    class Worker:
+        def __init__(self):
+            self.sent = False
+
+        def latest_frame(self):
+            return b"", 0, 0.0
+
+        def wait_for_frame(self, after_sequence, timeout):
+            if self.sent:
+                time.sleep(min(timeout, 0.01))
+                return None
+            self.sent = True
+            return 1, b"stale-frame", time.monotonic() - 2
+
+    monitor = PerformanceMonitor()
+    loop = FramePerceptionLoop(Worker(), monitor, max_frame_age_ms=100, wait_timeout=0.01)
+    loop.start()
+    deadline = time.monotonic() + 1
+    while monitor.as_dict()["counters"].get("perception_frame_stale", 0) < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    loop.stop()
+    counters = monitor.as_dict()["counters"]
+    assert counters["perception_frame_stale"] == 1
+    assert counters.get("perception_frames", 0) == 0
