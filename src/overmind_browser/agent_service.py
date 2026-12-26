@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .browser_worker import BrowserWorker
-from .cognition import PerformanceMonitor
+from .cognition import FramePerceptionLoop, PerformanceMonitor
 from .llm import router_from_env
 from .models import ActionReceipt, BrowserSnapshot
 from .orchestrator import AgentOrchestrator
@@ -150,12 +150,15 @@ class AgentService:
         with self._lock:
             self._loop, self._session = loop, session
         stream_subscribed = False
+        perception_loop: FramePerceptionLoop | None = None
         try:
             # Keep Chromium's latest-frame feed alive for the duration of this
             # agent task so vision turns consume recent frames rather than
             # repeatedly requesting isolated screenshots.
             self.browser.subscribe_stream()
             stream_subscribed = True
+            perception_loop = FramePerceptionLoop(self.browser, self.performance)
+            perception_loop.start()
 
             async def execute():
                 router = router_from_env()
@@ -200,6 +203,8 @@ class AgentService:
                         session_state=session.state.value,
                     )
         finally:
+            if perception_loop is not None:
+                perception_loop.stop()
             if stream_subscribed:
                 self.browser.unsubscribe_stream()
             with self._lock:
