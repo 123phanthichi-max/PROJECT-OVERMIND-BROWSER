@@ -48,6 +48,11 @@ class _BrowserFacade:
         return await asyncio.to_thread(self.worker.call, "agent_snapshot", timeout=8)
 
     async def screenshot(self) -> bytes:
+        # Prefer the newest frame from the continuous capture loop. Fall back to
+        # an on-demand screenshot if streaming has not produced a fresh frame yet.
+        frame = await asyncio.to_thread(self.worker.fresh_frame, 500.0)
+        if frame is not None:
+            return frame
         return await asyncio.to_thread(self.worker.call, "agent_screenshot", timeout=8)
 
     async def navigate(self, url: str) -> ActionReceipt:
@@ -144,7 +149,14 @@ class AgentService:
         session = TaskSession()
         with self._lock:
             self._loop, self._session = loop, session
+        stream_subscribed = False
         try:
+            # Keep Chromium's latest-frame feed alive for the duration of this
+            # agent task so vision turns consume recent frames rather than
+            # repeatedly requesting isolated screenshots.
+            self.browser.subscribe_stream()
+            stream_subscribed = True
+
             async def execute():
                 router = router_from_env()
                 facade = _BrowserFacade(self.browser)
@@ -188,6 +200,8 @@ class AgentService:
                         session_state=session.state.value,
                     )
         finally:
+            if stream_subscribed:
+                self.browser.unsubscribe_stream()
             with self._lock:
                 self._loop = None
                 self._session = None
