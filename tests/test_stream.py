@@ -138,3 +138,13 @@ def test_stream_delivery_tracks_frame_age_and_skipped_frames() -> None:
     assert stats["delivered_frame_age_ms"] == 60.0
     assert stats["delivered_frame_age_p95_ms"] == 42.5 or stats["delivered_frame_age_p95_ms"] == 60.0
     assert stats["skipped_frames"] == 5
+
+def test_fresh_frame_returns_only_recent_latest_capture() -> None:
+    import time
+
+    worker = make_worker()
+    worker._publish_frame(b"newest-jpeg", time.monotonic(), 0.01)
+    assert worker.fresh_frame(max_age_ms=100) == b"newest-jpeg"
+
+    worker._latest_frame_at = time.monotonic() - 1.0
+    assert worker.fresh_frame(max_age_ms=100) is None
