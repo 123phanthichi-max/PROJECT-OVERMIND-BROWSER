@@ -15,6 +15,7 @@ from .llm import router_from_env
 from .models import ActionReceipt, BrowserSnapshot
 from .orchestrator import AgentOrchestrator
 from .session import TaskSession
+from .tracking import VisualEntityTracker
 
 
 def _snapshot_json(snapshot: BrowserSnapshot | None) -> dict[str, Any] | None:
@@ -122,6 +123,7 @@ class AgentService:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._session: TaskSession | None = None
         self.performance = PerformanceMonitor()
+        self.visual_tracker = VisualEntityTracker()
 
     def start(self, task: str) -> dict[str, Any]:
         with self._lock:
@@ -155,9 +157,11 @@ class AgentService:
             # Keep Chromium's latest-frame feed alive for the duration of this
             # agent task so vision turns consume recent frames rather than
             # repeatedly requesting isolated screenshots.
+            self.visual_tracker.reset()
             self.browser.subscribe_stream()
             stream_subscribed = True
-            perception_loop = FramePerceptionLoop(self.browser, self.performance)
+            perception_loop = FramePerceptionLoop(
+                self.browser, self.performance, tracker=self.visual_tracker)
             perception_loop.start()
 
             async def execute():
@@ -181,6 +185,7 @@ class AgentService:
                 return await AgentOrchestrator(
                     router, facade, approval=request_approval, session=session,
                     performance=self.performance,
+                    visual_tracker=self.visual_tracker,
                 ).run(task)
 
             result = loop.run_until_complete(execute())
