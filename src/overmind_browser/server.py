@@ -1,5 +1,6 @@
 """Small authenticated dashboard/API for an InstaBox-hosted OVERMIND-BROWSER."""
 from __future__ import annotations
+
 import json
 import os
 import secrets
@@ -9,8 +10,8 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from .browser_worker import BrowserWorker
 from .agent_service import AgentService
+from .browser_worker import BrowserWorker
 
 PORT = int(os.environ.get("OVERMIND_PORT", "8765"))
 PAIR_CODE = os.environ.get("OVERMIND_PAIR_CODE") or secrets.token_urlsafe(8)
@@ -35,6 +36,7 @@ input,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #3542
 textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101827;padding:12px;border-radius:10px;color:#c9d6eb}
 .approval{border:1px solid #826c3c;border-radius:12px;padding:12px;margin:10px 0}
 .tabbar{display:flex;gap:8px;margin:18px 0}.tabbar button{flex:1}.tabbar button.active{background:#8df0d2}.tabpanel{display:none}.tabpanel.active{display:block}.liveview{background:#080d16;border:1px solid #35425c;border-radius:14px;overflow:hidden;min-height:220px;display:grid;place-items:center}.liveview img{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain}.live-meta{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;color:#a6b3c9;font-size:13px}
+.diag-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.diag-metric{background:#101827;border:1px solid #2b3852;border-radius:12px;padding:12px}.diag-metric strong{display:block;font-size:22px;margin:6px 0}.diag-metric small{color:#a6b3c9}
 </style></head><body><div class="brand">◈ OVERMIND / REMOTE BROWSER</div>
 <div class="tabbar"><button id="controlTabButton" class="active" onclick="showTab('control')">Điều khiển</button><button id="liveTabButton" class="secondary" onclick="showTab('live')">◉ Live Browser</button><button id="performanceTabButton" class="secondary" onclick="showTab('performance')">Hiệu năng</button></div>
 <main id="controlTab" class="tabpanel active"><h1>Browser Control</h1><div class="muted">Điều khiển browser từ Android, engine chạy trên InstaBox.</div>
@@ -52,8 +54,8 @@ textarea{min-height:92px;resize:vertical}pre{white-space:pre-wrap;overflow-wrap:
 <p class="muted" id="agentState">Chưa có nhiệm vụ.</p><pre id="agentOutput">Agent đang chờ.</pre>
 <div id="approvals"></div></div>
 </main>
-<main id="liveTab" class="tabpanel"><h1>◉ Live Browser</h1><p class="muted">Luồng ảnh JPEG liên tục từ Chromium. Mục tiêu ban đầu: 5 FPS; tốc độ thực tế phụ thuộc máy chủ và trang đang mở.</p><div class="row"><span class="pill" id="liveState">Đang chờ</span><button class="secondary" onclick="startLive()">Kết nối luồng</button><button class="secondary" onclick="stopLive()">Ngắt luồng</button></div><div class="liveview"><img id="liveFrame" alt="Live browser stream" style="display:none"><span id="livePlaceholder" class="muted">Mở tab này để xem trình duyệt đang hoạt động.</span></div><div class="live-meta"><span id="liveFps">Mục tiêu: 5 FPS</span><span id="livePage">Chưa có dữ liệu trang</span></div><p class="muted">Ảnh được gửi qua kết nối MJPEG đã xác thực. Khi ngắt luồng, máy chủ dừng chụp ảnh nền để tiết kiệm tài nguyên.</p></main>
-<main id="performanceTab" class="tabpanel"><h1>Hiệu năng Agent</h1><p class="muted">Số liệu đo tại server. Tab này chỉ tự cập nhật khi đang mở.</p><div class="card"><div class="row"><span class="pill" id="perfMode">Đang tải</span><span class="muted" id="perfUpdated"></span></div><div class="live-meta"><span id="perfFrames">Frames: --</span><span id="perfClients">Clients: --</span><span id="perfAge">Ảnh cuối: --</span></div></div><div class="card"><strong>Độ trễ (ms)</strong><pre id="perfLatency">Chưa có dữ liệu.</pre></div><div class="card"><strong>Hoạt động & token</strong><pre id="perfCounters">Chưa có dữ liệu.</pre></div></main>
+<main id="liveTab" class="tabpanel"><h1>◉ Live Browser</h1><p class="muted">Luồng ảnh JPEG liên tục từ Chromium. Mục tiêu ban đầu: 8 FPS; tốc độ thực tế phụ thuộc máy chủ và trang đang mở.</p><div class="row"><span class="pill" id="liveState">Đang chờ</span><button class="secondary" onclick="startLive()">Kết nối luồng</button><button class="secondary" onclick="stopLive()">Ngắt luồng</button></div><div class="liveview"><img id="liveFrame" alt="Live browser stream" style="display:none"><span id="livePlaceholder" class="muted">Mở tab này để xem trình duyệt đang hoạt động.</span></div><div class="live-meta"><span id="liveFps">Mục tiêu: 5 FPS</span><span id="livePage">Chưa có dữ liệu trang</span></div><p class="muted">Ảnh được gửi qua kết nối MJPEG đã xác thực. Khi ngắt luồng, máy chủ dừng chụp ảnh nền để tiết kiệm tài nguyên.</p></main>
+<main id="performanceTab" class="tabpanel"><h1>Diagnostics · Hiệu năng</h1><p class="muted">Số liệu đo tại server. Tab này tách khỏi Live Browser, chỉ tự cập nhật khi đang mở và không gọi model.</p><div class="card"><div class="row"><span class="pill" id="perfMode">Đang tải</span><span class="muted" id="perfUpdated"></span></div><div class="live-meta"><span id="perfFrames">Frames: --</span><span id="perfClients">Clients: --</span><span id="perfAge">Ảnh cuối: --</span></div></div><div class="diag-grid"><div class="diag-metric"><span class="muted">Capture FPS</span><strong id="diagCaptureFps">—</strong><small id="diagCaptureMs">Capture — ms</small></div><div class="diag-metric"><span class="muted">Send FPS</span><strong id="diagSendFps">—</strong><small id="diagSendMs">Send — ms</small></div><div class="diag-metric"><span class="muted">JPEG / frame</span><strong id="diagFrameKb">—</strong><small id="diagFrameGap">Frame gap — ms</small></div><div class="diag-metric"><span class="muted">Action queue</span><strong id="diagQueue">—</strong><small id="diagRejected">Rejected —</small></div><div class="diag-metric"><span class="muted">First action</span><strong id="diagFirstAction">—</strong><small>Task latency</small></div><div class="diag-metric"><span class="muted">Model latency</span><strong id="diagModelLatency">—</strong><small id="diagStreamingMode">Streaming —</small></div><div class="diag-metric"><span class="muted">Tokens in / out</span><strong id="diagTokens">—</strong><small>Latest task</small></div><div class="diag-metric"><span class="muted">Action execution</span><strong id="diagActionMs">—</strong><small>Accumulated ms</small></div></div><div class="card"><strong>Độ trễ & hoạt động tổng thể</strong><pre id="perfLatency">Chưa có dữ liệu.</pre><pre id="perfCounters">Chưa có dữ liệu.</pre></div></main>
 <script>
 let performanceTimer=null;
 function showTab(name){const live=name==='live',perf=name==='performance';for(const key of ['control','live','performance']){document.getElementById(key+'Tab').classList.toggle('active',name===key);document.getElementById(key+'TabButton').classList.toggle('active',name===key)}if(live)startLive();else stopLive();if(perf){performanceRefresh();if(!performanceTimer)performanceTimer=setInterval(()=>{if(document.getElementById('performanceTab').classList.contains('active'))performanceRefresh()},3000)}else if(performanceTimer){clearInterval(performanceTimer);performanceTimer=null}}
@@ -68,7 +70,7 @@ async function runTask(){let task=document.getElementById('task').value.trim();i
 async function decide(id,approved){try{await api('/api/approvals/'+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approved})});await agentRefresh()}catch(e){document.getElementById('agentState').textContent=e.message}}
 async function controlTask(action){try{await api('/api/task/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})});await agentRefresh()}catch(e){document.getElementById('agentState').textContent=e.message}}
 async function agentRefresh(){try{let d=await api('/api/agent');document.getElementById('agentState').textContent='Trạng thái: '+d.status+(d.session_state?' · '+d.session_state:'');document.getElementById('agentOutput').textContent=JSON.stringify({task:d.task,final_message:d.final_message,reason:d.reason,steps:d.steps},null,2);let box=document.getElementById('approvals');box.replaceChildren();for(let a of (d.pending_approvals||[])){let card=document.createElement('div');card.className='approval';let p=document.createElement('p');p.textContent=a.description+' · '+JSON.stringify(a.arguments);card.appendChild(p);for(let [label,value,cls] of [['Cho phép',true,''],['Từ chối',false,'danger']]){let b=document.createElement('button');b.textContent=label;b.className=cls;b.onclick=()=>decide(a.approval_id,value);card.appendChild(b)}box.appendChild(card)}}catch(e){document.getElementById('agentState').textContent=e.message}}
-async function performanceRefresh(){try{let d=await api('/api/performance'),p=d.agent||{},s=d.stream||{},lat=p.latency_ms||{};document.getElementById('perfMode').textContent=(p.counters?.sse_calls?'SSE đã dùng':'Chưa ghi nhận SSE')+(p.counters?.stream_fallback_calls?' · Có fallback':'');document.getElementById('perfUpdated').textContent='Cập nhật: '+new Date((p.updated_at||Date.now()/1000)*1000).toLocaleTimeString();document.getElementById('perfFrames').textContent='Frames: '+(s.frames??0)+' · mục tiêu '+(s.target_fps??5)+' FPS';document.getElementById('perfClients').textContent='Clients: '+(s.clients??0);document.getElementById('perfAge').textContent='Ảnh cuối: '+(s.last_frame_age_ms>=0?s.last_frame_age_ms+' ms':'chưa có');document.getElementById('perfLatency').textContent=JSON.stringify(lat,null,2);document.getElementById('perfCounters').textContent=JSON.stringify({counters:p.counters||{},tokens:p.tokens||{}},null,2)}catch(e){document.getElementById('perfMode').textContent='Không lấy được số liệu';document.getElementById('perfCounters').textContent=e.message}}
+async function performanceRefresh(){try{let d=await api('/api/performance'),p=d.agent||{},s=d.stream||{},t=d.task_telemetry||{},lat=p.latency_ms||{},set=(id,v)=>{let e=document.getElementById(id);if(e)e.textContent=v};set('perfMode',(p.counters?.sse_calls?'SSE đã dùng':'Chưa ghi nhận SSE')+(p.counters?.stream_fallback_calls?' · Có fallback':''));set('perfUpdated','Cập nhật: '+new Date((p.updated_at||Date.now()/1000)*1000).toLocaleTimeString());set('perfFrames','Frames: '+(s.frames??0)+' · mục tiêu '+(s.target_fps??8)+' FPS');set('perfClients','Clients: '+(s.clients??0));set('perfAge','Ảnh cuối: '+(s.last_frame_age_ms>=0?s.last_frame_age_ms+' ms':'chưa có'));set('diagCaptureFps',Number(s.fps||0).toFixed(1));set('diagCaptureMs','Capture '+Number(s.capture_ms||0).toFixed(1)+' ms');set('diagSendFps',Number(s.send_fps||0).toFixed(1));set('diagSendMs','Send '+Number(s.send_ms||0).toFixed(1)+' ms · max '+Number(s.send_max_ms||0).toFixed(1));set('diagFrameKb',(Number(s.frame_bytes||0)/1024).toFixed(1)+' KB');set('diagFrameGap','Gap '+Number(s.frame_gap_ms||0).toFixed(1)+' ms');set('diagQueue',Number(s.action_queue_depth||0)+' / '+Number(s.action_queue_capacity||64));set('diagRejected','Rejected '+Number(s.action_queue_rejected||0));set('diagFirstAction',t.first_action_latency_ms==null?'—':Number(t.first_action_latency_ms).toFixed(0)+' ms');set('diagModelLatency',Number(t.model_latency_ms||0).toFixed(0)+' ms');set('diagStreamingMode',t.streaming_mode||'Streaming —');set('diagTokens',Number(t.input_tokens||0)+' / '+Number(t.output_tokens||0));set('diagActionMs',Number(t.action_execution_ms||0).toFixed(1)+' ms');set('perfLatency',JSON.stringify(lat,null,2));set('perfCounters',JSON.stringify({counters:p.counters||{},tokens:p.tokens||{},task:t,stream:s},null,2))}catch(e){document.getElementById('perfMode').textContent='Không lấy được số liệu';document.getElementById('perfCounters').textContent=e.message}}
 refresh();agentRefresh();setInterval(agentRefresh,2500);
 </script></body></html>"""
 
@@ -207,92 +209,4 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
                 return
             try:
-                browser = BROWSER.call("status", timeout=3) if BROWSER else {
-                    "available": False, "error": "Browser worker not initialized.", "url": ""}
-            except Exception as exc:
-                browser = {"available": False, "error": str(exc), "url": ""}
-            stream = BROWSER.stream_stats() if BROWSER else {"clients": 0, "frames": 0, "target_fps": 5, "last_frame_age_ms": -1}
-            self.send_json(HTTPStatus.OK, {"authenticated": True, "browser": browser, "stream": stream})
-            return
-        if parsed.path == "/api/performance":
-            if not self.authenticated():
-                self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
-                return
-            agent_metrics = AGENT.performance_status() if AGENT else {}
-            stream_metrics = BROWSER.stream_stats() if BROWSER else {
-                "clients": 0, "frames": 0, "target_fps": 5, "last_frame_age_ms": -1
-            }
-            self.send_json(HTTPStatus.OK, {"agent": agent_metrics, "stream": stream_metrics})
-            return
-        if parsed.path == "/api/stream.mjpg":
-            if not self.authenticated():
-                self.send_body(HTTPStatus.UNAUTHORIZED, b"Unauthorized.", "text/plain; charset=utf-8")
-                return
-            if BROWSER is None:
-                self.send_body(HTTPStatus.SERVICE_UNAVAILABLE, b"Browser unavailable.", "text/plain; charset=utf-8")
-                return
-            BROWSER.start_stream()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            self.send_header("Connection", "close")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            last_sequence = -1
-            try:
-                while True:
-                    frame, sequence, captured_at = BROWSER.latest_frame()
-                    if frame is not None and sequence != last_sequence:
-                        part = (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
-                                str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n")
-                        self.wfile.write(part)
-                        self.wfile.flush()
-                        last_sequence = sequence
-                    time.sleep(0.02)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                pass
-            finally:
-                BROWSER.stop_stream()
-            return
-        if parsed.path == "/api/screenshot":
-            if not self.authenticated():
-                self.send_body(HTTPStatus.UNAUTHORIZED, b"Unauthorized.", "text/plain; charset=utf-8")
-                return
-            try:
-                if BROWSER is None:
-                    raise RuntimeError("Browser worker is not initialized.")
-                png = BROWSER.call("screenshot")
-                self.send_body(HTTPStatus.OK, png, "image/png")
-            except Exception as exc:
-                self.send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
-            return
-        if parsed.path == "/pair":
-            self.send_body(HTTPStatus.METHOD_NOT_ALLOWED, b"Use POST for pairing.",
-                           "text/plain; charset=utf-8")
-            return
-        if parsed.path == "/" and self.authenticated():
-            self.send_body(HTTPStatus.OK, PAGE.encode(), "text/html; charset=utf-8")
-            return
-        if parsed.path == "/favicon.ico":
-            self.send_response(HTTPStatus.NO_CONTENT); self.end_headers(); return
-        self.send_body(HTTPStatus.UNAUTHORIZED, b"Pair this device at /pair first.",
-                       "text/plain; charset=utf-8")
-
-def main() -> None:
-    print("OVERMIND-BROWSER server starting", flush=True)
-    print(f"Pairing code (enter only in your OVERMIND app): {PAIR_CODE}", flush=True)
-    global BROWSER, AGENT
-    BROWSER = BrowserWorker()
-    AGENT = AgentService(BROWSER)
-    state = BROWSER.call("status", timeout=3)
-    print(f"Browser engine available: {state.get('available', False)}", flush=True)
-    if state.get("error"):
-        print(f"Browser engine note: {state['error']}", flush=True)
-    print(f"Listening on 0.0.0.0:{PORT}", flush=True)
-    try:
-        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
-    finally:
-        BROWSER.close()
-
-if __name__ == "__main__":
-    main()
+             

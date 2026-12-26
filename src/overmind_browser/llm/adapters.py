@@ -1,12 +1,23 @@
 """Native and OpenAI-compatible provider adapters."""
 from __future__ import annotations
+
 import base64
 import json
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
-from .http import post_json
-from .types import (Capability, LLMRequest, LLMResponse, ProviderCapabilities,
-                    ProviderError, ToolCall, ToolDefinition)
+
+from .http import post_json, stream_json_lines
+from .types import (
+    Capability,
+    LLMRequest,
+    LLMResponse,
+    ProviderCapabilities,
+    ProviderError,
+    ToolCall,
+    ToolDefinition,
+)
+
 
 def _openai_tools(tools: tuple[ToolDefinition, ...]) -> list[dict[str, Any]]:
     return [{"type": "function", "function": {"name": t.name, "description": t.description,
@@ -138,6 +149,108 @@ class OpenAICompatibleAdapter:
         self.capabilities = capabilities or ProviderCapabilities(frozenset({
             Capability.TEXT, Capability.TOOL_CALLING, Capability.VISION, Capability.JSON_MODE
         }))
+
+    def stream_generate(self, request: LLMRequest,
+                        on_tool_call: Callable[[ToolCall], None]) -> LLMResponse:
+        """Stream OpenAI-compatible deltas and dispatch each complete tool JSON object."""
+        if request.images and not self.capabilities.supports(frozenset({Capability.VISION})):
+            raise ProviderError(self.name, "vision is not supported by this configured route")
+        if request.tools and not self.capabilities.supports(frozenset({Capability.TOOL_CALLING})):
+            raise ProviderError(self.name, "tool calling is not supported")
+        payload: dict[str, Any] = {"model": request.model, "messages": _openai_messages(request),
+                                   "max_tokens": request.max_tokens, "stream": True}
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.tools:
+            payload.update(tools=_openai_tools(request.tools), tool_choice="auto")
+        if request.response_format == "json":
+            if not self.capabilities.supports(frozenset({Capability.JSON_MODE})):
+                raise ProviderError(self.name, "JSON mode is not supported")
+            payload["response_format"] = {"type": "json_object"}
+
+        content_parts: list[str] = []
+        calls: dict[int, dict[str, Any]] = {}
+        emitted: set[int] = set()
+        finish_reason = None
+        saw_done = False
+        usage: dict[str, Any] = {}
+        try:
+            stream_events = stream_json_lines(self.name, self.base_url + "/chat/completions",
+                {"Authorization": f"Bearer {self.api_key}"}, payload, self.timeout)
+            for data_line in stream_events:
+                if data_line == "[DONE]":
+                    saw_done = True
+                    break
+                try:
+                    event = json.loads(data_line)
+                except json.JSONDecodeError:
+                    raise ProviderError(self.name, "invalid JSON event in SSE stream") from None
+                if not isinstance(event, dict):
+                    continue
+                usage = event.get("usage") or usage
+                choices = event.get("choices") or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                delta = choice.get("delta") or {}
+                content = delta.get("content")
+                if isinstance(content, str):
+                    content_parts.append(content)
+                for part in delta.get("tool_calls") or []:
+                    index = part.get("index")
+                    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < 64:
+                        raise ProviderError(self.name, "invalid tool-call index in stream")
+                    state = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                    function = part.get("function") or {}
+                    new_arguments = function.get("arguments")
+                    if index in emitted and isinstance(new_arguments, str) and new_arguments.strip():
+                        raise ProviderError(self.name, "tool arguments changed after completion")
+                    if part.get("id"):
+                        state["id"] += str(part["id"])
+                    if function.get("name"):
+                        state["name"] += str(function["name"])
+                    if index not in emitted and isinstance(new_arguments, str):
+                        state["arguments"] += new_arguments
+                    if index not in emitted and state["id"] and state["name"] and state["arguments"]:
+                        try:
+                            parsed = json.loads(state["arguments"])
+                        except json.JSONDecodeError:
+                            parsed = None
+                        if isinstance(parsed, dict):
+                            call = ToolCall(state["id"], state["name"], parsed)
+                            on_tool_call(call)
+                            emitted.add(index)
+                if choice.get("finish_reason") is not None:
+                    finish_reason = choice.get("finish_reason")
+
+        except ProviderError as exc:
+            # Some OpenAI-compatible gateways reject stream=true or return JSON instead of SSE.
+            # Fall back to the same provider's ordinary endpoint only before any action dispatch.
+            unsupported = exc.status in {400, 404, 405, 415} or "did not return an SSE stream" in str(exc)
+            if not unsupported:
+                raise
+            return self._generate_then_dispatch(request, on_tool_call)
+
+        if not saw_done and finish_reason is None:
+            raise ProviderError(self.name, "SSE stream ended before a completion marker", retryable=True)
+        if len(emitted) != len(calls):
+            raise ProviderError(self.name, "stream ended with incomplete tool-call arguments")
+        ordered = tuple(ToolCall(calls[i]["id"], calls[i]["name"],
+                                 json.loads(calls[i]["arguments"]))
+                        for i in sorted(calls))
+        return LLMResponse(self.name, request.model, content="".join(content_parts),
+            tool_calls=ordered, finish_reason=finish_reason,
+            input_tokens=usage.get("prompt_tokens"),
+            output_tokens=usage.get("completion_tokens"),
+            raw={"streamed": True})
+
+    def _generate_then_dispatch(self, request: LLMRequest,
+                                on_tool_call: Callable[[ToolCall], None]) -> LLMResponse:
+        response = self.generate(request)
+        for call in response.tool_calls:
+            on_tool_call(call)
+        from dataclasses import replace
+        return replace(response, raw={**response.raw, "stream_fallback": True})
 
     def generate(self, request: LLMRequest) -> LLMResponse:
         if request.images and not self.capabilities.supports(frozenset({Capability.VISION})):

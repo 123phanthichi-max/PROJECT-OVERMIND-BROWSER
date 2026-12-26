@@ -8,12 +8,18 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any
 
+from .cognition import (
+    ActionPredictor,
+    PerformanceMonitor,
+    SelfEvaluator,
+    VisualMemory,
+    VisualReactionEngine,
+)
 from .llm import Capability, ImageInput, LLMRequest, ModelRouter, ToolCall, ToolDefinition
-from .cognition import (ActionPredictor, PerformanceMonitor, SelfEvaluator,
-                        VisualMemory, VisualReactionEngine)
 from .models import ActionReceipt, BrowserSnapshot
 from .reflex import FastDecision, LoopGuard
 from .session import SessionCancelled, SessionState, TaskSession
@@ -29,6 +35,7 @@ class AgentResult:
     final_message: str = ""
     reason: str | None = None
     session_state: str = SessionState.READY.value
+    telemetry: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +76,10 @@ GET_PAGE_STATE = ToolDefinition(
     "get_page_state", "Read current URL, title and visible page text.",
     {"type": "object", "properties": {}, "additionalProperties": False},
 )
-TOOLS = (NAVIGATE, CLICK, TYPE_TEXT, SCROLL, GET_PAGE_STATE)
+KEY_PRESS = ToolDefinition("key_press", "Press one supported key once.", {"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":False})
+KEY_DOWN = ToolDefinition("key_down", "Hold one key briefly; automatically released after 50-1200 ms.", {"type":"object","properties":{"key":{"type":"string"},"hold_ms":{"type":"integer","minimum":50,"maximum":1200}},"required":["key","hold_ms"],"additionalProperties":False})
+KEY_UP = ToolDefinition("key_up", "Release a key immediately.", {"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":False})
+TOOLS = (NAVIGATE, CLICK, TYPE_TEXT, SCROLL, GET_PAGE_STATE, KEY_PRESS, KEY_DOWN, KEY_UP)
 _TOOL_MAP = {tool.name: tool for tool in TOOLS}
 _SENSITIVE_CLICK_WORDS = (
     "submit", "delete", "remove", "purchase", "checkout", "payment", "pay",
@@ -100,6 +110,7 @@ class AgentOrchestrator:
         self.visual_memory = VisualMemory()
         self.action_predictor = ActionPredictor()
         self.self_evaluator = SelfEvaluator()
+        self._stream_action_lock = asyncio.Lock()
 
     @staticmethod
     def _sensitive(call: ToolCall) -> bool:
@@ -117,14 +128,15 @@ class AgentOrchestrator:
         return any(word in target for word in sensitive_words)
 
     @staticmethod
-    def _validate(call: ToolCall) -> dict[str, str]:
+    def _validate(call: ToolCall) -> dict[str, Any]:
         if call.name not in _TOOL_MAP:
             raise ValueError(f"Unsupported browser tool: {call.name}")
         args = dict(call.arguments)
         expected = {
             "navigate": {"url"}, "click": {"selector"},
             "type_text": {"selector", "text"}, "scroll": {"direction", "amount"},
-            "get_page_state": set(),
+            "get_page_state": set(), "key_press": {"key"}, "key_up": {"key"},
+            "key_down": {"key", "hold_ms"},
         }[call.name]
         if set(args) != expected:
             raise ValueError(f"Invalid arguments for {call.name}.")
@@ -146,6 +158,17 @@ class AgentOrchestrator:
             if direction not in {"up", "down"} or not isinstance(amount, int) or isinstance(amount, bool) or not 1 <= amount <= 1000:
                 raise ValueError("scroll requires direction up/down and integer amount 1-1000.")
             return {"direction": direction, "amount": amount}
+        if call.name in {"key_press", "key_up", "key_down"}:
+            key = args.get("key")
+            allowed = {"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "Escape", "Shift", "Control", "Alt", "Tab", "Backspace", "Delete", "Home", "End", "PageUp", "PageDown"}
+            if not isinstance(key, str) or not (key in allowed or (len(key) == 1 and key.isalnum())):
+                raise ValueError("Unsupported keyboard key.")
+            if call.name == "key_down":
+                hold_ms = args.get("hold_ms")
+                if not isinstance(hold_ms, int) or isinstance(hold_ms, bool) or not 50 <= hold_ms <= 1200:
+                    raise ValueError("hold_ms must be an integer from 50 to 1200.")
+                return {"key": key, "hold_ms": hold_ms}
+            return {"key": key}
         return {}
 
     async def _vision_images(self) -> tuple[ImageInput, ...]:
@@ -171,6 +194,79 @@ class AgentOrchestrator:
             "frame_count": snapshot.frame_count,
             "page_text": snapshot.page_text[:12000],
         }
+
+    async def _execute_streamed_call(self, call: ToolCall, receipts: list[ActionReceipt],
+                                    telemetry: dict[str, Any], task_started: float) -> dict[str, Any]:
+        """Validate and execute a completed tool call while later SSE deltas are arriving."""
+        async with self._stream_action_lock:
+            await self.session.checkpoint()
+            telemetry["tool_calls"] += 1
+            try:
+                args = self._validate(call)
+            except ValueError as exc:
+                return {"role": "tool", "tool_call_id": call.id,
+                        "content": json.dumps({"status": "rejected", "reason": str(exc)})}
+            if self._sensitive(call):
+                approved = False
+                if self.approval is not None:
+                    approved = await self.approval(call.name, args)
+                if not approved:
+                    return {"role": "tool", "tool_call_id": call.id,
+                        "content": json.dumps({"status": "approval_required",
+                            "reason": "Human approval was not granted; no action was executed."})}
+            if call.name == "get_page_state":
+                snapshot = await self.browser.snapshot()
+                return {"role": "tool", "tool_call_id": call.id,
+                    "content": json.dumps({"status": "observed", "page": self._snapshot_payload(snapshot),
+                        "fast_observation": self.fast_decision.inspect(snapshot)})}
+            if len(receipts) >= self.limits.max_steps:
+                return {"role": "tool", "tool_call_id": call.id,
+                    "content": json.dumps({"status": "rejected", "reason": "Maximum browser action steps reached."})}
+            before = await self.browser.snapshot()
+            target = args.get("url", args.get("selector", ""))
+            if call.name == "scroll": target = f"{args['direction']}:{args['amount']}"
+            elif call.name == "type_text": target = f"{args['selector']}:{args['text']}"
+            elif call.name in {"key_press", "key_down", "key_up"}: target = f"{args['key']}:{args.get('hold_ms', 0)}"
+            loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
+            if loop.should_stop:
+                return {"role": "tool", "tool_call_id": call.id,
+                    "content": json.dumps({"status": "rejected", "reason": loop.reason})}
+            started = time.perf_counter()
+            if call.name == "navigate": receipt = await self.browser.navigate(args["url"])
+            elif call.name == "click": receipt = await self.browser.click(args["selector"])
+            elif call.name == "type_text": receipt = await self.browser.type_text(args["selector"], args["text"])
+            elif call.name == "scroll": receipt = await self.browser.scroll(args["direction"], args["amount"])
+            elif call.name == "key_press": receipt = await self.browser.key_press(args["key"])
+            elif call.name == "key_down": receipt = await self.browser.key_down(args["key"], args["hold_ms"])
+            else: receipt = await self.browser.key_up(args["key"])
+            action_ms = (time.perf_counter() - started) * 1000
+            telemetry["action_execution_ms"] += action_ms
+            if telemetry["first_action_latency_ms"] is None:
+                telemetry["first_action_latency_ms"] = (time.perf_counter() - task_started) * 1000
+            receipts.append(receipt)
+            evaluation = self.self_evaluator.evaluate(receipt, receipt.after)
+            if self.performance is not None:
+                self.performance.observe_latency("action_execution", action_ms)
+                self.performance.increment("actions_total")
+                self.performance.increment("actions_verified" if evaluation.verified else "actions_unverified")
+            self.visual_memory.remember("action", f"{call.name}: {evaluation.status}",
+                                        receipt.after.dom_fingerprint if receipt.after else "")
+            if receipt.before is not None and receipt.after is not None:
+                self.action_predictor.record(receipt.before.dom_fingerprint, call.name,
+                    str(target), verified=evaluation.verified)
+            prediction = self.action_predictor.predict(receipt.after.dom_fingerprint if receipt.after else "")
+            return {"role": "tool", "tool_call_id": call.id, "content": json.dumps({
+                "status": receipt.status.value, "action_completed": receipt.action_completed,
+                "effect_verified": receipt.effect_verified, "reason": receipt.reason,
+                "before": self._snapshot_payload(receipt.before) if receipt.before else None,
+                "after": self._snapshot_payload(receipt.after) if receipt.after else None,
+                "fast_observation": self.fast_decision.inspect(receipt.after) if receipt.after else None,
+                "evaluation": {"status": evaluation.status, "verified": evaluation.verified,
+                               "reason": evaluation.reason},
+                "next_action_hint": ({"action": prediction.action, "target": prediction.target,
+                    "confidence": round(prediction.confidence, 3), "requires_model_confirmation": True}
+                    if prediction else None),
+            })}
 
     async def run(self, task: str) -> AgentResult:
         task = task.strip()
@@ -210,22 +306,51 @@ class AgentOrchestrator:
         ]
         receipts: list[ActionReceipt] = []
         model_turns = 0
+        telemetry: dict[str, Any] = {
+            "model_calls": 0, "tool_calls": 0, "input_tokens": 0, "output_tokens": 0,
+            "model_latency_ms": 0.0, "action_execution_ms": 0.0,
+            "first_action_latency_ms": None, "streaming_mode": "buffered",
+        }
+        pending_stream_actions: list[tuple[str, Any]] = []
         try:
             while model_turns < self.limits.max_model_turns:
                 await self.session.checkpoint()
                 model_turns += 1
                 model_started = time.perf_counter()
-                response = await asyncio.to_thread(
-                    self.router.generate,
-                    LLMRequest(
-                        model="router-selected",
-                        messages=tuple(messages),
-                        tools=TOOLS,
-                        images=await self._vision_images(),
-                        max_tokens=self.limits.max_tokens_per_turn,
-                    ),
-                    required=frozenset({Capability.TEXT, Capability.TOOL_CALLING}),
+                request = LLMRequest(
+                    model="router-selected", messages=tuple(messages), tools=TOOLS,
+                    images=await self._vision_images(), max_tokens=self.limits.max_tokens_per_turn,
                 )
+                streamed_results: dict[str, dict[str, Any]] = {}
+                pending_stream_actions.clear()
+                streaming_method = getattr(self.router, "generate_streaming", None)
+                if callable(streaming_method):
+                    loop = asyncio.get_running_loop()
+                    def dispatch_completed_tool(call: ToolCall, loop_ref=loop,
+                                                pending_ref=pending_stream_actions) -> None:
+                        future = asyncio.run_coroutine_threadsafe(
+                            self._execute_streamed_call(call, receipts, telemetry, task_started), loop_ref)
+                        pending_ref.append((call.id, future))
+                    response = await asyncio.to_thread(
+                        streaming_method, request, on_tool_call=dispatch_completed_tool,
+                        required=frozenset({Capability.TEXT, Capability.TOOL_CALLING}))
+                    for call_id, future in pending_stream_actions:
+                        streamed_results[call_id] = await asyncio.wrap_future(future)
+                    pending_stream_actions.clear()
+                else:
+                    response = await asyncio.to_thread(
+                        self.router.generate, request,
+                        required=frozenset({Capability.TEXT, Capability.TOOL_CALLING}))
+                telemetry["model_calls"] += 1
+                telemetry["model_latency_ms"] += (time.perf_counter() - model_started) * 1000
+                telemetry["input_tokens"] += response.input_tokens or 0
+                telemetry["output_tokens"] += response.output_tokens or 0
+                telemetry["provider"] = response.provider
+                telemetry["model"] = response.model
+                if response.raw.get("streamed"):
+                    telemetry["streaming_mode"] = "sse"
+                elif response.raw.get("stream_fallback") and telemetry["streaming_mode"] != "sse":
+                    telemetry["streaming_mode"] = "fallback"
                 if self.performance is not None:
                     self.performance.observe_latency("model", (time.perf_counter() - model_started) * 1000)
                     self.performance.increment("model_calls")
@@ -239,7 +364,7 @@ class AgentOrchestrator:
                     await self.session.finish(success=True)
                     return AgentResult(
                         "completed", task, tuple(receipts), response.content,
-                        session_state=self.session.state.value,
+                        session_state=self.session.state.value, telemetry=dict(telemetry),
                     )
                 messages.append({
                     "role": "assistant",
@@ -251,12 +376,17 @@ class AgentOrchestrator:
                     } for call in response.tool_calls],
                 })
                 for call in response.tool_calls:
+                    if call.id not in streamed_results:
+                        telemetry["tool_calls"] += 1
+                    if call.id in streamed_results:
+                        messages.append(streamed_results[call.id])
+                        continue
                     await self.session.checkpoint()
                     if len(receipts) >= self.limits.max_steps:
                         await self.session.finish(success=False)
                         return AgentResult("limit_reached", task, tuple(receipts),
                             reason="Maximum browser action steps reached.",
-                            session_state=self.session.state.value)
+                            session_state=self.session.state.value, telemetry=dict(telemetry))
                     try:
                         args = self._validate(call)
                     except ValueError as exc:
@@ -272,76 +402,4 @@ class AgentOrchestrator:
                             messages.append({"role": "tool", "tool_call_id": call.id,
                                 "content": json.dumps({"status": "approval_required",
                                     "reason": "Human approval was not granted; no action was executed."})})
-                            continue
-
-                    if call.name == "get_page_state":
-                        snapshot = await self.browser.snapshot()
-                        messages.append({"role": "tool", "tool_call_id": call.id,
-                            "content": json.dumps({"status": "observed",
-                                "page": self._snapshot_payload(snapshot),
-                                "fast_observation": self.fast_decision.inspect(snapshot)})})
-                        continue
-
-                    before = await self.browser.snapshot()
-                    target = args.get("url", args.get("selector", ""))
-                    if call.name == "scroll":
-                        target = f"{args['direction']}:{args['amount']}"
-                    elif call.name == "type_text":
-                        target = f"{args['selector']}:{args['text']}"
-                    loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
-                    if loop.should_stop:
-                        await self.session.finish(success=False)
-                        return AgentResult("loop_stopped", task, tuple(receipts),
-                            reason=loop.reason, session_state=self.session.state.value)
-                    action_started = time.perf_counter()
-                    if call.name == "navigate":
-                        receipt = await self.browser.navigate(args["url"])
-                    elif call.name == "click":
-                        receipt = await self.browser.click(args["selector"])
-                    elif call.name == "type_text":
-                        receipt = await self.browser.type_text(args["selector"], args["text"])
-                    else:
-                        receipt = await self.browser.scroll(args["direction"], args["amount"])
-                    action_ms = (time.perf_counter() - action_started) * 1000
-                    receipts.append(receipt)
-                    evaluation = self.self_evaluator.evaluate(receipt, receipt.after)
-                    if self.performance is not None:
-                        self.performance.observe_latency("action_execution", action_ms)
-                        self.performance.increment("actions_total")
-                        self.performance.increment("actions_verified" if evaluation.verified else "actions_unverified")
-                        if len(receipts) == 1:
-                            self.performance.observe_latency("first_action", (time.perf_counter() - task_started) * 1000)
-                    self.visual_memory.remember("action", f"{call.name}: {evaluation.status}",
-                                                receipt.after.dom_fingerprint if receipt.after else "")
-                    if receipt.before is not None and receipt.after is not None:
-                        self.action_predictor.record(receipt.before.dom_fingerprint, call.name,
-                                                     str(target), verified=evaluation.verified)
-                    prediction = self.action_predictor.predict(
-                        receipt.after.dom_fingerprint if receipt.after else "")
-                    messages.append({"role": "tool", "tool_call_id": call.id,
-                        "content": json.dumps({
-                            "status": receipt.status.value,
-                            "action_completed": receipt.action_completed,
-                            "effect_verified": receipt.effect_verified,
-                            "reason": receipt.reason,
-                            "before": self._snapshot_payload(receipt.before) if receipt.before else None,
-                            "after": self._snapshot_payload(receipt.after) if receipt.after else None,
-                            "fast_observation": self.fast_decision.inspect(receipt.after) if receipt.after else None,
-                            "evaluation": {"status": evaluation.status, "verified": evaluation.verified,
-                                           "reason": evaluation.reason},
-                            "next_action_hint": ({"action": prediction.action, "target": prediction.target,
-                                                  "confidence": round(prediction.confidence, 3),
-                                                  "requires_model_confirmation": True}
-                                                 if prediction else None),
-                        })})
-            await self.session.finish(success=False)
-            return AgentResult("limit_reached", task, tuple(receipts),
-                reason="Maximum model turns reached.", session_state=self.session.state.value)
-        except SessionCancelled:
-            return AgentResult("cancelled", task, tuple(receipts),
-                reason="Task cancelled.", session_state=self.session.state.value)
-        except Exception as exc:
-            if self.session.state in {SessionState.RUNNING, SessionState.PAUSED}:
-                await self.session.finish(success=False)
-            return AgentResult("failed", task, tuple(receipts),
-                reason=f"{type(exc).__name__}: {exc}", session_state=self.session.state.value)
+                    

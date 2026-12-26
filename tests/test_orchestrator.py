@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -49,6 +50,11 @@ class FakeBrowser:
     async def scroll(self, direction, amount):
         self.calls.append(("scroll", direction, amount))
         return ActionReceipt("scroll", ActionStatus.EXECUTED_UNVERIFIED, True, False,
+                             before=self.current, after=self.current)
+
+    async def key_down(self, key, hold_ms):
+        self.calls.append(("key_down", key, hold_ms))
+        return ActionReceipt("key_down", ActionStatus.EXECUTED_UNVERIFIED, True, False,
                              before=self.current, after=self.current)
 
 
@@ -252,3 +258,33 @@ async def test_vision_capable_route_receives_fresh_jpeg_observations():
     assert len(router.requests[0].images) == 1
     assert router.requests[0].images[0].mime_type == "image/jpeg"
     assert router.requests[0].images[0].data.startswith(b"\\xff\\xd8")
+
+
+@pytest.mark.asyncio
+async def test_streamed_tool_executes_before_provider_finishes_streaming():
+    executed = threading.Event()
+    call = ToolCall("stream-1", "key_down", {"key": "ArrowRight", "hold_ms": 220})
+
+    class StreamingBrowser(FakeBrowser):
+        async def key_down(self, key, hold_ms):
+            result = await super().key_down(key, hold_ms)
+            executed.set()
+            return result
+
+    class StreamingRouter:
+        def __init__(self):
+            self.turn = 0
+        def generate_streaming(self, request, *, on_tool_call, required=None):
+            self.turn += 1
+            if self.turn == 1:
+                on_tool_call(call)
+                assert executed.wait(1.0), "browser action waited for end of model stream"
+                return LLMResponse("fake", "fake-model", tool_calls=(call,), raw={"streamed": True})
+            return response(content="Action dispatched during the stream.")
+
+    browser = StreamingBrowser()
+    result = await AgentOrchestrator(StreamingRouter(), browser).run("Move right briefly")
+    assert result.status == "completed"
+    assert browser.calls == [("key_down", "ArrowRight", 220)]
+    assert result.steps[0].action_completed
+    assert result.telemetry["streaming_mode"] == "sse"

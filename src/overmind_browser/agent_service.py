@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import secrets
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any
 
 from .browser_worker import BrowserWorker
 from .cognition import PerformanceMonitor
@@ -70,6 +71,16 @@ class _BrowserFacade:
             {"direction": direction, "amount": amount}, timeout=12
         )
 
+    async def key_press(self, key: str) -> ActionReceipt:
+        return await asyncio.to_thread(self.worker.call, "agent_key_press", {"key": key}, timeout=8)
+
+    async def key_down(self, key: str, hold_ms: int) -> ActionReceipt:
+        return await asyncio.to_thread(self.worker.call, "agent_key_down",
+            {"key": key, "hold_ms": hold_ms}, timeout=8)
+
+    async def key_up(self, key: str) -> ActionReceipt:
+        return await asyncio.to_thread(self.worker.call, "agent_key_up", {"key": key}, timeout=8)
+
 
 @dataclass
 class _Approval:
@@ -108,7 +119,7 @@ class AgentService:
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "steps": [], "final_message": "", "reason": None, "session_state": "ready",
-                "provider": None, "model": None,
+                "provider": None, "model": None, "telemetry": {},
             }
             self._thread = threading.Thread(
                 target=self._run_task, args=(task_id, task),
@@ -155,7 +166,7 @@ class AgentService:
                         status=result.status, updated_at=datetime.now(timezone.utc).isoformat(),
                         steps=[_receipt_json(receipt) for receipt in result.steps],
                         final_message=result.final_message, reason=result.reason,
-                        session_state=result.session_state,
+                        session_state=result.session_state, telemetry=dict(result.telemetry),
                     )
         except Exception as exc:
             with self._lock:
