@@ -398,18 +398,30 @@ class BrowserWorker:
             })
             self._stream_condition.notify_all()
 
-    def record_stream_delivery(self, frame_bytes: int, elapsed_seconds: float, *,\n                               frame_age_ms: float = 0.0, skipped_frames: int = 0) -> None:\n        sent_at = time.monotonic()
+    def record_stream_delivery(self, frame_bytes: int, elapsed_seconds: float, *,
+                               frame_age_ms: float = 0.0, skipped_frames: int = 0) -> None:
+        sent_at = time.monotonic()
         with self._stream_condition:
             self._stream_send_times.append(sent_at)
             elapsed = (self._stream_send_times[-1] - self._stream_send_times[0]
                        if len(self._stream_send_times) >= 2 else 0.0)
             send_fps = (len(self._stream_send_times) - 1) / elapsed if elapsed > 0 else 0.0
             send_ms = elapsed_seconds * 1000
-            age_samples = getattr(self, "_stream_frame_age_samples", None)\n            if age_samples is not None:\n                age_samples.append(max(0.0, frame_age_ms))\n            self._stream_skipped_frames = getattr(self, "_stream_skipped_frames", 0) + max(0, skipped_frames)\n            ordered_ages = sorted(age_samples) if age_samples else []\n            age_p95 = ordered_ages[min(len(ordered_ages) - 1, int((len(ordered_ages) - 1) * 0.95))] if ordered_ages else 0.0\n            self._stream_stats.update({
+            age_samples = getattr(self, "_stream_frame_age_samples", None)
+            if age_samples is not None:
+                age_samples.append(max(0.0, frame_age_ms))
+            self._stream_skipped_frames = getattr(self, "_stream_skipped_frames", 0) + max(0, skipped_frames)
+            ordered_ages = sorted(age_samples) if age_samples else []
+            age_p95 = ordered_ages[min(len(ordered_ages) - 1, int((len(ordered_ages) - 1) * 0.95))] if ordered_ages else 0.0
+            self._stream_stats.update({
                 "send_fps": round(send_fps, 2), "send_ms": round(send_ms, 1),
                 "send_max_ms": round(max(self._stream_stats["send_max_ms"], send_ms), 1),
                 "send_frames": self._stream_stats["send_frames"] + 1,
-                "send_bytes_total": self._stream_stats["send_bytes_total"] + frame_bytes,\n                "delivered_frame_age_ms": round(max(0.0, frame_age_ms), 1),\n                "delivered_frame_age_p95_ms": round(age_p95, 1),\n                "skipped_frames": self._stream_skipped_frames,\n            })
+                "send_bytes_total": self._stream_stats["send_bytes_total"] + frame_bytes,
+                "delivered_frame_age_ms": round(max(0.0, frame_age_ms), 1),
+                "delivered_frame_age_p95_ms": round(age_p95, 1),
+                "skipped_frames": self._stream_skipped_frames,
+            })
 
     def stream_stats(self) -> dict:
         with self._stream_condition:
@@ -428,13 +440,20 @@ class BrowserWorker:
                     "action_queue_wait_max_ms": round(
                         getattr(self, "_queue_wait_max_ms", 0.0), 2
                     ),
-                    "action_queue_wait_samples": getattr(self, "_queue_wait_samples", 0),\n                    "delivered_frame_age_ms": self._stream_stats.get("delivered_frame_age_ms", 0.0),\n                    "delivered_frame_age_p95_ms": self._stream_stats.get("delivered_frame_age_p95_ms", 0.0),\n                    "skipped_frames": getattr(self, "_stream_skipped_frames", 0)}
+                    "action_queue_wait_samples": getattr(self, "_queue_wait_samples", 0),
+                    "delivered_frame_age_ms": self._stream_stats.get("delivered_frame_age_ms", 0.0),
+                    "delivered_frame_age_p95_ms": self._stream_stats.get("delivered_frame_age_p95_ms", 0.0),
+                    "skipped_frames": getattr(self, "_stream_skipped_frames", 0)}
 
     def subscribe_stream(self) -> None:
         with self._stream_condition:
             if self._stream_clients == 0:
                 self._stream_frame_times.clear()
-                self._stream_send_times.clear()\n                if hasattr(self, "_stream_frame_age_samples"):\n                    self._stream_frame_age_samples.clear()\n                self._stream_skipped_frames = 0\n                self._stream_stats.update({
+                self._stream_send_times.clear()
+                if hasattr(self, "_stream_frame_age_samples"):
+                    self._stream_frame_age_samples.clear()
+                self._stream_skipped_frames = 0
+                self._stream_stats.update({
                     "fps": 0.0, "frames": 0, "capture_errors": 0,
                     "capture_ms": 0.0, "frame_gap_ms": 0.0, "frame_bytes": 0,
                     "send_fps": 0.0, "send_ms": 0.0, "send_max_ms": 0.0,
