@@ -255,7 +255,11 @@ class Handler(BaseHTTPRequestHandler):
                     started = time.perf_counter()
                     self.wfile.write(part)
                     self.wfile.flush()
-                    skipped = max(0, sequence - last_sequence - 1)\n                    frame_age_ms = max(0.0, (time.monotonic() - captured_at) * 1000)\n                    BROWSER.record_stream_delivery(len(frame), time.perf_counter() - started,\n                                                   frame_age_ms=frame_age_ms, skipped_frames=skipped)\n                    last_sequence = sequence
+                    skipped = max(0, sequence - last_sequence - 1)
+                    frame_age_ms = max(0.0, (time.monotonic() - captured_at) * 1000)
+                    BROWSER.record_stream_delivery(len(frame), time.perf_counter() - started,
+                                                   frame_age_ms=frame_age_ms, skipped_frames=skipped)
+                    last_sequence = sequence
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             finally:
