@@ -123,6 +123,10 @@ class VisualReactionEngine:
         self._last_fingerprint = ""
         self._last_emit = 0.0
         self._stable_count = 0
+        self._observations = 0
+        self._changes = 0
+        self._urgent = 0
+        self._emitted = 0
 
     def observe(self, snapshot: Any, frame: bytes | None = None) -> Reaction:
         title = str(getattr(snapshot, "title", ""))
@@ -134,6 +138,11 @@ class VisualReactionEngine:
         urgent = any(marker in text for marker in self._URGENT)
         loading = any(marker in text for marker in self._LOADING)
         changed = fingerprint != self._last_fingerprint
+        self._observations += 1
+        if changed:
+            self._changes += 1
+        if urgent:
+            self._urgent += 1
         self._stable_count = 0 if changed else self._stable_count + 1
         self._last_fingerprint = fingerprint
         now = time.monotonic()
@@ -150,7 +159,28 @@ class VisualReactionEngine:
         emit = urgent or (changed and now - self._last_emit >= self.cooldown)
         if emit:
             self._last_emit = now
+            self._emitted += 1
         return Reaction(emit, priority, reason, fingerprint)
+
+    def stats(self) -> dict[str, int]:
+        """Return bounded counters for local perception diagnostics."""
+        return {
+            "observations": self._observations,
+            "changes": self._changes,
+            "urgent": self._urgent,
+            "emitted": self._emitted,
+            "stable_observations": self._observations - self._changes,
+        }
+
+    def reset(self) -> None:
+        """Reset the fingerprint and counters between independent sessions."""
+        self._last_fingerprint = ""
+        self._last_emit = 0.0
+        self._stable_count = 0
+        self._observations = 0
+        self._changes = 0
+        self._urgent = 0
+        self._emitted = 0
 
 
 @dataclass(frozen=True, slots=True)
