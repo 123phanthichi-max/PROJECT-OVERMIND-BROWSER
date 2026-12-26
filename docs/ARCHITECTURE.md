@@ -7,8 +7,8 @@
 3. Control backends:
    - Playwright is the default semantic/DOM backend.
    - CDP is an optional Chromium integration backend for an existing browser session.
-   - Vision/input is a fallback for canvas or inaccessible UI, not the default click path.
-4. Reflex engine: observes state, selects an action, checks the receipt, and chooses bounded recovery.
+   - Vision/input is an observation fallback for canvas or inaccessible UI, not the default click path. Vision-capable provider routes receive a fresh JPEG screenshot alongside DOM text.
+4. Reflex engine: observes state, selects an action, checks the receipt, and chooses bounded recovery. A deterministic Fast Decision observer labels changed, stable, loading and common error states; it never executes browser actions.
 5. Governance: action budgets, URL scope, sensitive-value checks, user approval gates and audit log.
 6. Artifact store: screenshots, downloads, traces and logs stored outside conversational state.
 
@@ -41,3 +41,11 @@ Classify failures separately: selector timeout, navigation timeout, detached fra
 ## Security boundary
 
 An agent-side URL allowlist only constrains agent-issued navigation. It does not prevent page JavaScript, redirects, service workers or form auto-submission from making requests. Network egress interception and explicit approval for sensitive outbound data are separate controls.
+
+## Live Browser preview
+
+The authenticated dashboard exposes `GET /api/stream.mjpg` as a multipart MJPEG stream. The browser worker captures JPEG frames only while one or more stream clients are connected, targeting a 200 ms capture interval (about 5 FPS before host/page overhead). HTTP handlers read a lock-protected latest-frame cache and never call Playwright directly, so slow viewers do not build an unbounded screenshot job queue. The worker remains the sole owner of Playwright. Frame capture pauses while the worker is busy executing a browser job and resumes when the queue becomes idle. This is a low-latency preview, not WebRTC or a guaranteed real-time video transport.
+
+## Visual planner input and fast decisions
+
+When at least one configured route advertises both `vision` and `tool_calling`, the orchestrator captures a fresh JPEG and attaches it to the next planner request using the provider-neutral `ImageInput` contract. If no eligible route exists or capture fails, the agent degrades to the existing DOM/text observer. The local Fast Decision classifier provides lightweight page-state hints; it cannot click, type, navigate, submit forms, or override human approval. The model remains responsible for complex planning, and the existing tool validation, URL policy, action budget, loop guard and approval checks remain in force.
