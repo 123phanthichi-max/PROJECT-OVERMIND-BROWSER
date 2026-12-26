@@ -62,6 +62,11 @@ class FakeBrowser:
         return ActionReceipt("key_sequence", ActionStatus.EXECUTED_UNVERIFIED, True, False,
                              before=self.current, after=self.current)
 
+    async def canvas_click(self, x, y):
+        self.calls.append(("canvas_click", x, y))
+        return ActionReceipt("canvas_click", ActionStatus.EXECUTED_UNVERIFIED, True, False,
+                             before=self.current, after=self.current)
+
 
 def response(*calls, content=""):
     return LLMResponse("fake", "fake-model", content=content, tool_calls=tuple(calls))
@@ -328,6 +333,33 @@ async def test_agent_rejects_unsafe_or_overlong_movement_sequences():
     ])
     browser = FakeBrowser()
     result = await AgentOrchestrator(router, browser).run("Try an invalid movement macro")
+    assert result.status == "completed"
+    assert browser.calls == []
+    assert result.steps == ()
+
+
+@pytest.mark.asyncio
+async def test_agent_can_click_inside_canvas_with_normalized_coordinates():
+    router = FakeRouter([
+        response(ToolCall("1", "canvas_click", {"x": 0.75, "y": 0.4})),
+        response(content="Canvas click dispatched; its effect is unverified."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Click the visible game canvas")
+    assert result.status == "completed"
+    assert browser.calls == [("canvas_click", 0.75, 0.4)]
+    assert result.steps[0].action == "canvas_click"
+    assert result.steps[0].status is ActionStatus.EXECUTED_UNVERIFIED
+
+
+@pytest.mark.asyncio
+async def test_agent_rejects_canvas_coordinates_outside_normalized_bounds():
+    router = FakeRouter([
+        response(ToolCall("1", "canvas_click", {"x": 1.5, "y": 0.4})),
+        response(content="The out-of-bounds canvas click was rejected."),
+    ])
+    browser = FakeBrowser()
+    result = await AgentOrchestrator(router, browser).run("Click outside the canvas")
     assert result.status == "completed"
     assert browser.calls == []
     assert result.steps == ()
