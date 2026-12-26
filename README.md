@@ -70,6 +70,7 @@ Navigation receipts may be verified against the expected URL. Click receipts rem
 - [Upstream failure catalogue](docs/UPSTREAM_FAILURES.md)
 - [Failure coverage matrix](docs/FAILURE_COVERAGE.md)
 - [Architecture and retry rules](docs/ARCHITECTURE.md)
+- [Live Browser community testing guide](docs/LIVE_BROWSER_TESTING.md)
 
 The matrix maps failure classes found while studying Playwright, Browser Use, Skyvern and BrowserGym to defenses and regression tests.
 
