@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from .browser_worker import BrowserWorker
+from .cognition import PerformanceMonitor
 from .llm import router_from_env
 from .models import ActionReceipt, BrowserSnapshot
 from .orchestrator import AgentOrchestrator
@@ -94,12 +95,14 @@ class AgentService:
         self._approvals: dict[str, _Approval] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._session: TaskSession | None = None
+        self.performance = PerformanceMonitor()
 
     def start(self, task: str) -> dict[str, Any]:
         with self._lock:
             if self._task and self._task["status"] == "running":
                 raise RuntimeError("An agent task is already running.")
             task_id = secrets.token_urlsafe(12)
+            self.performance.increment("tasks_started")
             self._task = {
                 "task_id": task_id, "task": task, "status": "running",
                 "created_at": datetime.now(timezone.utc).isoformat(),
@@ -140,12 +143,14 @@ class AgentService:
                     return bool(approved and item.decision is True)
 
                 return await AgentOrchestrator(
-                    router, facade, approval=request_approval, session=session
+                    router, facade, approval=request_approval, session=session,
+                    performance=self.performance,
                 ).run(task)
 
             result = loop.run_until_complete(execute())
             with self._lock:
                 if self._task and self._task["task_id"] == task_id:
+                    self.performance.increment("tasks_completed" if result.status == "completed" else "tasks_not_completed")
                     self._task.update(
                         status=result.status, updated_at=datetime.now(timezone.utc).isoformat(),
                         steps=[_receipt_json(receipt) for receipt in result.steps],
@@ -155,6 +160,7 @@ class AgentService:
         except Exception as exc:
             with self._lock:
                 if self._task and self._task["task_id"] == task_id:
+                    self.performance.increment("tasks_failed")
                     self._task.update(
                         status="failed", updated_at=datetime.now(timezone.utc).isoformat(),
                         reason=f"{type(exc).__name__}: {str(exc)[:300]}",
@@ -169,6 +175,9 @@ class AgentService:
         if not self._task:
             return {"status": "idle"}
         return {key: value for key, value in self._task.items()}
+
+    def performance_status(self) -> dict[str, Any]:
+        return self.performance.as_dict()
 
     def status(self) -> dict[str, Any]:
         with self._lock:
