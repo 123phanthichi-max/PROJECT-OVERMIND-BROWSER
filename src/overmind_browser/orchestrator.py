@@ -18,6 +18,8 @@ from .cognition import (
     SelfEvaluator,
     VisualMemory,
     VisualReactionEngine,
+    VisualReflexPolicy,
+    VisualState,
     VisualStateExtractor,
 )
 from .llm import Capability, ImageInput, LLMRequest, ModelRouter, ToolCall, ToolDefinition
@@ -131,6 +133,7 @@ class AgentOrchestrator:
         self.action_predictor = ActionPredictor()
         self.self_evaluator = SelfEvaluator()
         self.visual_state_extractor = VisualStateExtractor(min_interval_seconds=3.0, max_calls=6)
+        self.visual_reflex_policy = VisualReflexPolicy()
         self._stream_action_lock = asyncio.Lock()
 
     @staticmethod
@@ -235,6 +238,82 @@ class AgentOrchestrator:
             return (ImageInput(data=data, mime_type="image/jpeg"),)
         except Exception:
             return ()
+
+    async def _execute_reflex_proposal(
+        self, state: VisualState, *, observed_at: float, task: str,
+        receipts: list[ActionReceipt], telemetry: dict[str, Any], task_started: float,
+    ) -> None:
+        """Dispatch one opt-in reflex through the same validation and worker boundary."""
+        task_intent = task.lower()
+        if not any(word in task_intent for word in (
+            "game", "play", "taming.io", "survive", "avoid", "dodge",
+        )):
+            return
+        async with self._stream_action_lock:
+            if self.session.state is not SessionState.RUNNING:
+                return
+            if len(receipts) >= self.limits.max_steps:
+                return
+            proposal = self.visual_reflex_policy.propose(
+                state, observed_at=observed_at, now=time.monotonic(),
+                manual_paused=self.session.state is not SessionState.RUNNING,
+            )
+            if proposal is None or proposal.action != "key_sequence":
+                return
+            call = ToolCall(
+                id=f"reflex-{time.monotonic_ns()}",
+                name=proposal.action,
+                arguments=dict(proposal.args),
+            )
+            try:
+                args = self._validate(call)
+            except ValueError:
+                if self.performance is not None:
+                    self.performance.increment("reflex_rejected")
+                return
+            before = await self.browser.snapshot()
+            target = json.dumps(args["steps"], sort_keys=True)
+            loop = self.loop_guard.record("key_sequence", target, before.dom_fingerprint)
+            if loop.should_stop:
+                if self.performance is not None:
+                    self.performance.increment("reflex_rejected")
+                return
+            started = time.perf_counter()
+            receipt = await self.browser.key_sequence(args["steps"])
+            action_ms = (time.perf_counter() - started) * 1000
+            receipts.append(receipt)
+            self.visual_reflex_policy.record_dispatched()
+            evaluation = self.self_evaluator.evaluate(receipt, receipt.after)
+            if evaluation.verified:
+                self.visual_reflex_policy.reset_burst()
+            telemetry["action_execution_ms"] += action_ms
+            telemetry["reflex_actions"] = telemetry.get("reflex_actions", 0) + 1
+            telemetry["last_reflex_priority"] = proposal.priority
+            telemetry["last_reflex_reason"] = proposal.reason
+            if telemetry["first_action_latency_ms"] is None:
+                telemetry["first_action_latency_ms"] = (
+                    time.perf_counter() - task_started
+                ) * 1000
+            if self.performance is not None:
+                self.performance.observe_latency("reflex_action_execution", action_ms)
+                self.performance.increment("reflex_dispatched")
+                self.performance.increment("actions_total")
+                self.performance.increment(
+                    "actions_verified" if evaluation.verified else "actions_unverified"
+                )
+            self.visual_memory.remember(
+                "reflex_action", f"key_sequence: {evaluation.status}",
+                receipt.after.dom_fingerprint if receipt.after else "",
+            )
+            if receipt.after is not None:
+                reaction = self.reaction_engine.observe(receipt.after)
+                telemetry["perception"] = self.reaction_engine.stats()
+                if self.performance is not None:
+                    self.performance.increment("perception_observations")
+                    if reaction.changed:
+                        self.performance.increment("perception_changes")
+                    if reaction.priority == "urgent":
+                        self.performance.increment("perception_urgent")
 
     @staticmethod
     def _snapshot_payload(snapshot: BrowserSnapshot) -> dict[str, Any]:
@@ -383,6 +462,7 @@ class AgentOrchestrator:
                 model_turns += 1
                 model_started = time.perf_counter()
                 vision_images = await self._vision_images()
+                vision_observed_at = time.monotonic()
                 visual_state = None
                 if vision_images and model_turns > 1:
                     # The first agent turn already receives the image; avoid a duplicate vision call.
@@ -403,6 +483,10 @@ class AgentOrchestrator:
                         )})
                         telemetry["visual_state_extractions"] = (
                             telemetry.get("visual_state_extractions", 0) + 1)
+                        await self._execute_reflex_proposal(
+                            visual_state, observed_at=vision_observed_at, task=task,
+                            receipts=receipts, telemetry=telemetry, task_started=task_started,
+                        )
                 request = LLMRequest(
                     model="router-selected", messages=tuple(messages), tools=TOOLS,
                     images=vision_images, max_tokens=self.limits.max_tokens_per_turn,
