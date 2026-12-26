@@ -1,4 +1,4 @@
-from overmind_browser.browser_worker import public_http_url
+from overmind_browser.browser_worker import BrowserWorker, public_http_url
 
 
 def test_browser_url_guard_rejects_local_and_private_addresses():
