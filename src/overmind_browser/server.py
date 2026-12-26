@@ -209,4 +209,98 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
                 return
             try:
-             
+                browser = BROWSER.call("status", timeout=3) if BROWSER else {
+                    "available": False, "error": "Browser worker not initialized.", "url": ""}
+            except Exception as exc:
+                browser = {"available": False, "error": str(exc), "url": ""}
+            stream = BROWSER.stream_stats() if BROWSER else {"clients": 0, "frames": 0, "target_fps": 8, "last_frame_age_ms": -1}
+            self.send_json(HTTPStatus.OK, {"authenticated": True, "browser": browser, "stream": stream})
+            return
+        if parsed.path == "/api/performance":
+            if not self.authenticated():
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"authenticated": False})
+                return
+            agent_metrics = AGENT.performance_status() if AGENT else {}
+            task_status = AGENT.status() if AGENT else {}
+            task_telemetry = task_status.get("telemetry", {}) if isinstance(task_status, dict) else {}
+            stream_metrics = BROWSER.stream_stats() if BROWSER else {
+                "clients": 0, "frames": 0, "target_fps": 8, "last_frame_age_ms": -1
+            }
+            self.send_json(HTTPStatus.OK, {"agent": agent_metrics, "stream": stream_metrics,
+                                           "task_telemetry": task_telemetry})
+            return
+        if parsed.path == "/api/stream.mjpg":
+            if not self.authenticated():
+                self.send_body(HTTPStatus.UNAUTHORIZED, b"Unauthorized.", "text/plain; charset=utf-8")
+                return
+            if BROWSER is None:
+                self.send_body(HTTPStatus.SERVICE_UNAVAILABLE, b"Browser unavailable.", "text/plain; charset=utf-8")
+                return
+            BROWSER.subscribe_stream()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Connection", "close")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            last_sequence = 0
+            try:
+                while True:
+                    item = BROWSER.wait_for_frame(last_sequence, timeout=2.0)
+                    if item is None:
+                        continue
+                    sequence, frame = item
+                    part = (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                            str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n")
+                    started = time.perf_counter()
+                    self.wfile.write(part)
+                    self.wfile.flush()
+                    BROWSER.record_stream_delivery(len(frame), time.perf_counter() - started)
+                    last_sequence = sequence
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                BROWSER.unsubscribe_stream()
+            return
+        if parsed.path == "/api/screenshot":
+            if not self.authenticated():
+                self.send_body(HTTPStatus.UNAUTHORIZED, b"Unauthorized.", "text/plain; charset=utf-8")
+                return
+            try:
+                if BROWSER is None:
+                    raise RuntimeError("Browser worker is not initialized.")
+                png = BROWSER.call("screenshot")
+                self.send_body(HTTPStatus.OK, png, "image/png")
+            except Exception as exc:
+                self.send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
+            return
+        if parsed.path == "/pair":
+            self.send_body(HTTPStatus.METHOD_NOT_ALLOWED, b"Use POST for pairing.",
+                           "text/plain; charset=utf-8")
+            return
+        if parsed.path == "/" and self.authenticated():
+            self.send_body(HTTPStatus.OK, PAGE.encode(), "text/html; charset=utf-8")
+            return
+        if parsed.path == "/favicon.ico":
+            self.send_response(HTTPStatus.NO_CONTENT); self.end_headers(); return
+        self.send_body(HTTPStatus.UNAUTHORIZED, b"Pair this device at /pair first.",
+                       "text/plain; charset=utf-8")
+
+def main() -> None:
+    print("OVERMIND-BROWSER server starting", flush=True)
+    print(f"Pairing code (enter only in your OVERMIND app): {PAIR_CODE}", flush=True)
+    global BROWSER, AGENT
+    BROWSER = BrowserWorker()
+    AGENT = AgentService(BROWSER)
+    state = BROWSER.call("status", timeout=3)
+    print(f"Browser engine available: {state.get('available', False)}", flush=True)
+    if state.get("error"):
+        print(f"Browser engine note: {state['error']}", flush=True)
+    print(f"Listening on 0.0.0.0:{PORT}", flush=True)
+    try:
+        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    finally:
+        BROWSER.close()
+
+if __name__ == "__main__":
+    main()

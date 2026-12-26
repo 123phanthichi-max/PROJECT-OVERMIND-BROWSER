@@ -402,4 +402,93 @@ class AgentOrchestrator:
                             messages.append({"role": "tool", "tool_call_id": call.id,
                                 "content": json.dumps({"status": "approval_required",
                                     "reason": "Human approval was not granted; no action was executed."})})
-                    
+                            continue
+
+                    if call.name == "get_page_state":
+                        snapshot = await self.browser.snapshot()
+                        messages.append({"role": "tool", "tool_call_id": call.id,
+                            "content": json.dumps({"status": "observed",
+                                "page": self._snapshot_payload(snapshot),
+                                "fast_observation": self.fast_decision.inspect(snapshot)})})
+                        continue
+
+                    before = await self.browser.snapshot()
+                    target = args.get("url", args.get("selector", ""))
+                    if call.name == "scroll":
+                        target = f"{args['direction']}:{args['amount']}"
+                    elif call.name == "type_text":
+                        target = f"{args['selector']}:{args['text']}"
+                    loop = self.loop_guard.record(call.name, target, before.dom_fingerprint)
+                    if loop.should_stop:
+                        await self.session.finish(success=False)
+                        return AgentResult("loop_stopped", task, tuple(receipts),
+                            reason=loop.reason, session_state=self.session.state.value, telemetry=dict(telemetry))
+                    action_started = time.perf_counter()
+                    if call.name == "navigate":
+                        receipt = await self.browser.navigate(args["url"])
+                    elif call.name == "click":
+                        receipt = await self.browser.click(args["selector"])
+                    elif call.name == "type_text":
+                        receipt = await self.browser.type_text(args["selector"], args["text"])
+                    elif call.name == "scroll":
+                        receipt = await self.browser.scroll(args["direction"], args["amount"])
+                    elif call.name == "key_press":
+                        receipt = await self.browser.key_press(args["key"])
+                    elif call.name == "key_down":
+                        receipt = await self.browser.key_down(args["key"], args["hold_ms"])
+                    else:
+                        receipt = await self.browser.key_up(args["key"])
+                    action_ms = (time.perf_counter() - action_started) * 1000
+                    telemetry["action_execution_ms"] += action_ms
+                    if telemetry["first_action_latency_ms"] is None:
+                        telemetry["first_action_latency_ms"] = (time.perf_counter() - task_started) * 1000
+                    receipts.append(receipt)
+                    evaluation = self.self_evaluator.evaluate(receipt, receipt.after)
+                    if self.performance is not None:
+                        self.performance.observe_latency("action_execution", action_ms)
+                        self.performance.increment("actions_total")
+                        self.performance.increment("actions_verified" if evaluation.verified else "actions_unverified")
+                        if len(receipts) == 1:
+                            self.performance.observe_latency("first_action", (time.perf_counter() - task_started) * 1000)
+                    self.visual_memory.remember("action", f"{call.name}: {evaluation.status}",
+                                                receipt.after.dom_fingerprint if receipt.after else "")
+                    if receipt.before is not None and receipt.after is not None:
+                        self.action_predictor.record(receipt.before.dom_fingerprint, call.name,
+                                                     str(target), verified=evaluation.verified)
+                    prediction = self.action_predictor.predict(
+                        receipt.after.dom_fingerprint if receipt.after else "")
+                    messages.append({"role": "tool", "tool_call_id": call.id,
+                        "content": json.dumps({
+                            "status": receipt.status.value,
+                            "action_completed": receipt.action_completed,
+                            "effect_verified": receipt.effect_verified,
+                            "reason": receipt.reason,
+                            "before": self._snapshot_payload(receipt.before) if receipt.before else None,
+                            "after": self._snapshot_payload(receipt.after) if receipt.after else None,
+                            "fast_observation": self.fast_decision.inspect(receipt.after) if receipt.after else None,
+                            "evaluation": {"status": evaluation.status, "verified": evaluation.verified,
+                                           "reason": evaluation.reason},
+                            "next_action_hint": ({"action": prediction.action, "target": prediction.target,
+                                                  "confidence": round(prediction.confidence, 3),
+                                                  "requires_model_confirmation": True}
+                                                 if prediction else None),
+                        })})
+            await self.session.finish(success=False)
+            return AgentResult("limit_reached", task, tuple(receipts),
+                reason="Maximum model turns reached.", session_state=self.session.state.value,
+                telemetry=dict(telemetry))
+        except SessionCancelled:
+            for _, future in pending_stream_actions:
+                try: await asyncio.wrap_future(future)
+                except Exception: pass
+            return AgentResult("cancelled", task, tuple(receipts),
+                reason="Task cancelled.", session_state=self.session.state.value, telemetry=dict(telemetry))
+        except Exception as exc:
+            for _, future in pending_stream_actions:
+                try: await asyncio.wrap_future(future)
+                except Exception: pass
+            if self.session.state in {SessionState.RUNNING, SessionState.PAUSED}:
+                await self.session.finish(success=False)
+            return AgentResult("failed", task, tuple(receipts),
+                reason=f"{type(exc).__name__}: {exc}", session_state=self.session.state.value,
+                telemetry=dict(telemetry))
