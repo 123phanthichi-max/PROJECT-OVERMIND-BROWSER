@@ -1,0 +1,37 @@
+# Fast input and streaming design
+
+## Why the fast path exists
+
+A screenshot-per-action agent pays for repeated observation, model inference, tool dispatch and browser scheduling. That is a poor fit for interactive pages where several small inputs form one continuous movement.
+
+OVERMIND now exposes a bounded `key_sequence` tool. A planner can describe up to eight short steps in one call. Each step may hold one to four movement keys (arrows, WASD or Space) for 30-500 ms. The total requested hold time is capped at 2 seconds. The browser worker validates the sequence again, releases keys between steps, clears any previously held keys first, and returns one honest unverified action receipt. It does not claim that the game or page accepted the input.
+
+This reduces model round trips and browser queue handoffs. It does not make a slow model fast, guarantee a particular frame rate, or bypass page rendering/network delays.
+
+## Research notes
+
+- OpenAI's Skydive announcement describes a continuously streamed desktop video feed rather than a screenshot-request / screenshot-response loop. Its stated goal is to let the model perceive changes while actions are in progress. The announcement also says app rendering and service response times remain limiting factors: https://openai.com/index/meet-skydive/
+- The public Freefall project describes a native client connected over WebRTC, but explicitly says it targets an undocumented Skydive protocol and requires a signed-in Codex account with Skydive access. It is not a general provider adapter and is not compatible with ordinary third-party API keys: https://github.com/colonelpanic8/freefall and https://github.com/colonelpanic8/freefall/blob/main/docs/protocol.md
+- OpenSkydive describes the complementary local-execution pattern: send a bounded plan once, execute waits and checks locally, then return the result rather than spending a model turn on every small step: https://github.com/Mars-CRM-Agent/OpenSkydive
+
+OVERMIND adopts the public architectural ideas (continuous observation where available, incremental action dispatch, bounded local execution and measured latency) without depending on undocumented Skydive endpoints, private account tokens or reverse-engineered protocols.
+
+## Current boundaries
+
+- The existing Live Browser MJPEG preview is a diagnostic view, not a WebRTC transport and not a model-side continuous video stream.
+- The current planner still uses provider calls for complex decisions. The key sequence only batches simple, low-risk movement input.
+- Sequence output remains `executed_unverified`; a changed screenshot or DOM fingerprint alone is not proof that a task objective succeeded.
+- The browser worker remains the sole owner of Playwright. All input is serialized through its job queue.
+- Sensitive form actions, purchases, account changes and other consequential actions remain outside this movement tool and continue to use the existing approval policy.
+- Real-host performance must be measured on the target InstaBox machine. CI tests validate bounded dispatch and validation, not actual game FPS or end-to-end latency.
+
+## Next performance measurements
+
+Record, separately:
+1. planner first-token and first-complete-tool latency;
+2. first action dispatch latency;
+3. browser queue wait and action execution time;
+4. screenshot capture time and frame age at display;
+5. time from input dispatch to visible page change.
+
+Do not combine these into one vague "FPS" number. A stream can deliver many frames while the model still reacts slowly, and a fast action can occur while the display is temporarily stale.
