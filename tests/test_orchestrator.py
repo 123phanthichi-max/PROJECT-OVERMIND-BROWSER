@@ -235,3 +235,20 @@ async def test_sensitive_text_entry_requires_approval():
     assert result.status == "completed"
     assert browser.calls == []
     assert result.steps == ()
+
+
+@pytest.mark.asyncio
+async def test_vision_capable_route_receives_fresh_jpeg_observations():
+    router = FakeRouter([response(content="I can see the page." )])
+    router.routes = (SimpleNamespace(supports=lambda required: True),)
+    browser = FakeBrowser()
+
+    async def screenshot():
+        return b"\\xff\\xd8test-jpeg\\xff\\xd9"
+
+    browser.screenshot = screenshot
+    result = await AgentOrchestrator(router, browser).run("Describe the visible page")
+    assert result.status == "completed"
+    assert len(router.requests[0].images) == 1
+    assert router.requests[0].images[0].mime_type == "image/jpeg"
+    assert router.requests[0].images[0].data.startswith(b"\\xff\\xd8")
