@@ -483,20 +483,21 @@ class VisualStateExtractor:
 
 
 class FramePerceptionLoop:
-    """Consumes fresh browser frames independently of model turns.
+    """Consumes fresh frames for change detection and optional local tracking.
 
-    This loop only fingerprints frames and records bounded counters. It never
-    calls a model, reads page text, or dispatches browser actions.
+    It never calls a model, reads page text, or dispatches browser actions.
     """
 
     def __init__(self, worker: Any, monitor: PerformanceMonitor, *,
-                 max_frame_age_ms: float = 500.0, wait_timeout: float = 0.25) -> None:
+                 max_frame_age_ms: float = 500.0, wait_timeout: float = 0.25,
+                 tracker: Any | None = None) -> None:
         if max_frame_age_ms < 0 or wait_timeout <= 0:
             raise ValueError("Invalid frame perception limits")
         self.worker = worker
         self.monitor = monitor
         self.max_frame_age_ms = max_frame_age_ms
         self.wait_timeout = wait_timeout
+        self.tracker = tracker
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._engine = VisualReactionEngine(cooldown_ms=0)
@@ -536,6 +537,12 @@ class FramePerceptionLoop:
                 self.monitor.increment("perception_frames")
                 if reaction.changed:
                     self.monitor.increment("perception_frame_changes")
+                if self.tracker is not None:
+                    tracked = self.tracker.update(frame, captured_at=captured_at)
+                    if tracked is not None:
+                        self.monitor.increment("perception_tracker_updates")
+                        self.monitor.increment(
+                            "perception_tracker_entities", len(tracked.entities))
         except Exception:
             self.monitor.increment("perception_loop_errors")
 
