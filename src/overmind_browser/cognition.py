@@ -179,7 +179,7 @@ class ActionPredictor:
     def predict(self, state: str) -> Prediction | None:
         candidates = [(action, target, verified) for seen, action, target, verified in self._history
                       if seen == state[:128] and verified]
-        if not candidates:
+        if len(candidates) < 2:
             return None
         counts = Counter((action, target) for action, target, _ in candidates)
         (action, target), count = counts.most_common(1)[0]
