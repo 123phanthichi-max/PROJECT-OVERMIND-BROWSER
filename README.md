@@ -6,8 +6,8 @@ The project is being built around a strict rule: **a browser command returning i
 
 ## Current foundation
 
-- Playwright-first control adapter with optional dependency.
-- CDP and vision are planned as additional backends, not mandatory dependencies.
+- Playwright-first control adapter, with Playwright running on a dedicated owner thread.
+- Chromium CDP is used for fast JPEG viewport capture; this is not yet a pluggable CDP control backend.
 - Immutable action receipts with verified / unverified / failed / blocked states.
 - Atomic per-session action and navigation budgets.
 - Repeated-action circuit breaker.
@@ -15,9 +15,8 @@ The project is being built around a strict rule: **a browser command returning i
 - Fresh page/frame registry that avoids reusing detached frame handles.
 - Browser failure classification and bounded recovery recommendations.
 - Pre-action URL scope policy and conservative sensitive-text signal scan.
-- Failure coverage matrix and architecture notes.
 - GitHub Actions unit-test workflow.
-- Authenticated MJPEG Live Browser preview with a 5 FPS target and cached JPEG frames.
+- Authenticated MJPEG Live Browser preview with an 8 FPS capture target; actual capture and delivery rates depend on the host and page.
 - Capability-gated screenshot input for vision-capable planner routes.
 - Deterministic Fast Decision observer for changed, stable, loading and common error states.
 - Bounded `key_sequence` input batches arrows/WASD/Space into one browser-worker round trip (up to 8 steps, 2 seconds total), with keys released after every step.
@@ -63,15 +62,23 @@ A click currently returns `executed_unverified` unless a task-specific postcondi
 
 ## Agent orchestrator
 
-The provider-neutral `AgentOrchestrator` runs a bounded observe/plan/act loop using the configured `ModelRouter` and the existing Playwright adapter. It exposes only three implemented tools: `navigate`, `click`, and read-only `get_page_state`. Unknown tools and malformed arguments are rejected.
+The provider-neutral `AgentOrchestrator` runs a bounded observe/plan/act loop through the authenticated task API. The current tool set is:
 
-The orchestrator enforces model-turn and action-step limits, cooperative pause/cancel checkpoints, and repeated action/state detection. For latency-sensitive movement it can dispatch a bounded `key_sequence` as one tool call, avoiding a separate model round trip for every key tap. Sensitive-looking click selectors (for example delete, payment, purchase or submit controls) require an explicit async approval callback; without one they are not executed. This selector check is a conservative heuristic, not a complete classifier.
+- Page control: `navigate`, `click`, `type_text`, `scroll`.
+- Keyboard: `key_press`, `key_down`, `key_up`.
+- Batched movement: `key_sequence`, limited to arrows/WASD/Space, 1-8 steps and 2 seconds of total key-hold time.
+- Canvas input: `canvas_click`, using normalized coordinates within the first visible HTML canvas.
+- Observation: `get_page_state`.
 
-Navigation receipts may be verified against the expected URL. Click receipts remain `executed_unverified` until a task-specific postcondition is added. The model cannot promote an unverified receipt to success. The loop is a tested core module, not yet exposed as a remote HTTP task endpoint or connected to the Android screen.
+Unknown tools and malformed arguments are rejected. The orchestrator enforces model-turn and action-step limits, cooperative pause/cancel checkpoints, and repeated action/state detection. Sensitive-looking click selectors and sensitive text entry require explicit human approval; without approval they are not executed. These checks are conservative heuristics, not comprehensive classification or DLP.
+
+The browser worker independently validates movement and canvas inputs. Navigation may be verified against the expected URL; ordinary input receipts remain `executed_unverified` until a later observation or task-specific postcondition verifies the intended effect. The model cannot promote an unverified receipt to success.
 
 ## Cognition and performance layer
 
 See [Cognition Engine](docs/COGNITIVE_ENGINE.md) for the visual reaction, prediction, bounded memory, multi-agent role and self-evaluation contracts, plus dashboard telemetry and current limitations.
+
+See [Fast Input and streaming design](docs/FAST_INPUT.md) for movement batching, canvas input, research notes and the latency measurement plan.
 
 ## Research and design
 
@@ -85,7 +92,7 @@ The matrix maps failure classes found while studying Playwright, Browser Use, Sk
 
 ## InstaBox Android connection
 
-The Android app has a dark pairing screen for an InstaBox-hosted endpoint. The authenticated dashboard exposes Playwright Chromium navigation, CSS-selector click and screenshot capture through a dedicated worker thread. Click receipts indicate command execution, not verified completion of the user's page-level goal.
+The Android app has a pairing screen for an InstaBox-hosted endpoint. The authenticated dashboard exposes browser navigation, CSS-selector click, text entry, keyboard and canvas input, screenshot capture, bounded AI browser tasks, task monitoring, human approval, and a separate **Live Browser** tab.
 
 Quick setup: run `bash scripts/start_instabox.sh` in the InstaBox machine terminal. It installs the browser extra and Chromium on first start, then starts the server and prints a one-time pairing code. Publish port `8765` as a **private HTTPS port** and enter its URL plus the code in the APK. Full instructions: [InstaBox setup](docs/INSTABOX_SETUP.md).
 
@@ -93,12 +100,13 @@ The app does not need an InstaBox account API key or machine ID. Never use a pub
 
 ## Important limitations
 
-This is an initial hardened core, **not yet a complete browser agent**. The page/frame registry and health monitor are currently foundational components; automatic browser heartbeat/restart, CDP backend, vision/input backend, download manager, human takeover/resume, host-level network egress enforcement and full browser integration suite remain planned.
+This is an experimental browser-control foundation, **not yet a complete autonomous browser agent**. Automatic browser heartbeat/restart, a pluggable CDP control backend, dedicated vision-driven input backend, download manager, human takeover/resume workflow, host-level network egress enforcement and full real-host integration coverage remain outstanding.
 
 The Playwright worker blocks local/private IP destinations with a DNS/IP guard on navigation and requests. This is defense in depth, not a complete network egress boundary: DNS rebinding and environment-specific network paths still require host/network firewall controls. Sensitive-data scanning is heuristic and must not be treated as comprehensive DLP.
 
-See [LICENSE](LICENSE) before reusing code from this repository or integrating third-party projects. No upstream code has been copied into this foundation.
+Real-host gameplay and end-to-end performance have not yet been validated. CI tests validate code contracts and bounded dispatch, not actual game success, sustained FPS or input-to-visible-change latency.
 
+See [LICENSE](LICENSE) before reusing code from this repository or integrating third-party projects. No upstream code has been copied into this foundation.
 
 ## Android APK
 
@@ -118,4 +126,4 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 The `Android APK` workflow builds the debug APK when Android source files change on a push, or when manually dispatched. Backend-only commits do not trigger APK builds. Download the `overmind-browser-debug-apk` artifact from the workflow run.
 
-This first APK is a remote-dashboard shell; the dashboard now exposes the task API and human approval flow. The authenticated dashboard can navigate, click a CSS selector, capture a browser screenshot, submit a bounded AI browser task, monitor its progress, approve/deny sensitive actions, and open a separate **Live Browser** tab. Live preview uses an authenticated MJPEG endpoint with a 5 FPS target; actual throughput depends on the host and page complexity. Vision-capable routes receive a fresh JPEG observation during planner turns, while routes without vision continue using DOM/text observations. The local Fast Decision observer classifies common page states without making browser actions or bypassing approval gates. Configure provider capabilities and keys as documented in [InstaBox setup](docs/INSTABOX_SETUP.md). CDP backend, richer action verification, downloads, and end-to-end tests on a real InstaBox machine remain outstanding. Debug APKs are unsigned for Play Store distribution.
+The authenticated dashboard can navigate, click a CSS selector, capture a browser screenshot, submit a bounded AI browser task, monitor its progress, approve/deny sensitive actions, and open a separate **Live Browser** tab. Live preview uses an authenticated MJPEG endpoint with an 8 FPS capture target; actual throughput depends on the host and page complexity. Vision-capable routes receive a fresh JPEG observation during planner turns, while routes without vision continue using DOM/text observations. The local Fast Decision observer classifies common page states without making browser actions or bypassing approval gates. Configure provider capabilities and keys as documented in [InstaBox setup](docs/INSTABOX_SETUP.md). CDP control backend, richer action verification, downloads, and end-to-end tests on a real InstaBox machine remain outstanding. Debug APKs are unsigned for Play Store distribution.
