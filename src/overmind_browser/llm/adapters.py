@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import base64
 import json
+import ipaddress
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .http import post_json, stream_json_lines
 from .types import (
@@ -17,6 +18,22 @@ from .types import (
     ToolCall,
     ToolDefinition,
 )
+
+
+def _is_loopback_endpoint(base_url: str) -> bool:
+    """Allow unauthenticated inference only on loopback interfaces."""
+    try:
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return False
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        host = parsed.hostname.rstrip(".").lower()
+        if host == "localhost":
+            return True
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _openai_tools(tools: tuple[ToolDefinition, ...]) -> list[dict[str, Any]]:
@@ -139,11 +156,11 @@ def _openai_messages(request: LLMRequest) -> list[dict[str, Any]]:
 
 class OpenAICompatibleAdapter:
     """OpenAI Chat Completions-compatible API: OpenAI, DeepSeek, Groq, Mistral, etc."""
-    def __init__(self, *, name: str, api_key: str, base_url: str,
+    def __init__(self, *, name: str, api_key: str | None, base_url: str,
                  capabilities: ProviderCapabilities | None = None,
                  timeout: float = 60.0) -> None:
-        if not api_key:
-            raise ValueError(f"{name} API key is required.")
+        if not api_key and not _is_loopback_endpoint(base_url):
+            raise ValueError(f"{name} without an API key must use a loopback URL.")
         self.name, self.api_key = name, api_key
         self.base_url, self.timeout = base_url.rstrip("/"), timeout
         self.capabilities = capabilities or ProviderCapabilities(frozenset({
@@ -175,8 +192,9 @@ class OpenAICompatibleAdapter:
         saw_done = False
         usage: dict[str, Any] = {}
         try:
+            headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
             stream_events = stream_json_lines(self.name, self.base_url + "/chat/completions",
-                {"Authorization": f"Bearer {self.api_key}"}, payload, self.timeout)
+                headers, payload, self.timeout)
             for data_line in stream_events:
                 if data_line == "[DONE]":
                     saw_done = True
@@ -267,8 +285,9 @@ class OpenAICompatibleAdapter:
             if not self.capabilities.supports(frozenset({Capability.JSON_MODE})):
                 raise ProviderError(self.name, "JSON mode is not supported")
             payload["response_format"] = {"type": "json_object"}
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         data = post_json(self.name, self.base_url + "/chat/completions",
-                         {"Authorization": f"Bearer {self.api_key}"}, payload, self.timeout)
+                         headers, payload, self.timeout)
         try:
             choice, message = data["choices"][0], data["choices"][0]["message"]
             calls = []
