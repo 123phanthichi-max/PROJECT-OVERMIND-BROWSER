@@ -27,6 +27,7 @@ from .llm import Capability, ImageInput, LLMRequest, ModelRouter, ToolCall, Tool
 from .models import ActionReceipt, BrowserSnapshot
 from .reflex import FastDecision, LoopGuard
 from .session import SessionCancelled, SessionState, TaskSession
+from .tracking import VisualEntityTracker
 
 Approval = Callable[[str, Mapping[str, Any]], Awaitable[bool]]
 
@@ -120,6 +121,7 @@ class AgentOrchestrator:
         approval: Approval | None = None,
         loop_guard: LoopGuard | None = None,
         performance: PerformanceMonitor | None = None,
+        visual_tracker: VisualEntityTracker | None = None,
     ) -> None:
         self.router = router
         self.browser = browser
@@ -135,6 +137,7 @@ class AgentOrchestrator:
         self.self_evaluator = SelfEvaluator()
         self.visual_state_extractor = VisualStateExtractor(min_interval_seconds=3.0, max_calls=6)
         self.visual_reflex_policy = VisualReflexPolicy()
+        self.visual_tracker = visual_tracker
         self._stream_action_lock = asyncio.Lock()
 
     @staticmethod
@@ -482,10 +485,28 @@ class AgentOrchestrator:
                         )})
                         telemetry["visual_state_extractions"] = (
                             telemetry.get("visual_state_extractions", 0) + 1)
+                        # Seed local tracking only if the original screenshot is still fresh.
+                        if self.visual_tracker is not None and self.visual_tracker.seed(
+                            vision_images[0].data, visual_state, captured_at=vision_observed_at
+                        ):
+                            telemetry["visual_tracker_seeds"] = (
+                                telemetry.get("visual_tracker_seeds", 0) + 1)
                         await self._execute_reflex_proposal(
                             visual_state, observed_at=vision_observed_at, task=task,
                             receipts=receipts, telemetry=telemetry, task_started=task_started,
                         )
+                # Local point tracks can bridge semantic model calls, but remain
+                # explicitly unverified and are never passed to the reflex executor.
+                if self.visual_tracker is not None:
+                    tracked_state = self.visual_tracker.latest_state()
+                    if tracked_state is not None:
+                        messages.append({"role": "user", "content": (
+                            "Local visual tracking update (approximate and unverified; "
+                            "not an action instruction or verified game state): " +
+                            json.dumps(tracked_state.as_dict(), ensure_ascii=False)
+                        )})
+                        telemetry["visual_tracking_observations"] = (
+                            telemetry.get("visual_tracking_observations", 0) + 1)
                 request = LLMRequest(
                     model="router-selected", messages=tuple(messages), tools=TOOLS,
                     images=vision_images, max_tokens=self.limits.max_tokens_per_turn,
