@@ -159,7 +159,7 @@ class BrowserWorker:
                     fingerprint = sha256(body[:12000].encode("utf-8")).hexdigest() if body else ""
                     result = BrowserSnapshot(url=str(page.url), title=page.title(),
                         dom_fingerprint=fingerprint, frame_count=len(page.frames), page_text=body[:12000])
-                elif job.name in {"agent_navigate", "agent_click", "agent_type", "agent_scroll", "agent_key_press", "agent_key_down", "agent_key_up"}:
+                elif job.name in {"agent_navigate", "agent_click", "agent_type", "agent_scroll", "agent_key_press", "agent_key_down", "agent_key_up", "agent_key_sequence"}:
                     from hashlib import sha256
 
                     from .verification import executed_unverified, verify_navigation
@@ -220,6 +220,43 @@ class BrowserWorker:
                             page.mouse.wheel(0, amount if direction == "down" else -amount)
                             after = snapshot_now()
                             result = executed_unverified("scroll", before, after)
+                        elif job.name == "agent_key_sequence":
+                            steps = job.payload.get("steps")
+                            allowed_movement = {"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d", "Space"}
+                            if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+                                raise ValueError("A movement sequence requires 1-8 steps.")
+                            total_ms = 0
+                            for step in steps:
+                                if not isinstance(step, dict) or set(step) != {"keys", "hold_ms"}:
+                                    raise ValueError("Each movement step requires keys and hold_ms.")
+                                keys, hold_ms = step["keys"], step["hold_ms"]
+                                if (not isinstance(keys, list) or not 1 <= len(keys) <= 4 or
+                                    any(not isinstance(key, str) or key not in allowed_movement for key in keys) or
+                                    len(set(keys)) != len(keys)):
+                                    raise ValueError("Only unique arrow/WASD/Space keys are accepted.")
+                                if not isinstance(hold_ms, int) or isinstance(hold_ms, bool) or not 30 <= hold_ms <= 500:
+                                    raise ValueError("Each movement hold must be 30-500 ms.")
+                                total_ms += hold_ms
+                            if total_ms > 2000:
+                                raise ValueError("Movement sequence exceeds the 2000 ms limit.")
+                            for held_key in list(held_keys):
+                                try: page.keyboard.up(held_key)
+                                except Exception: pass
+                                held_keys.pop(held_key, None)
+                            for step in steps:
+                                keys = step["keys"]
+                                pressed = []
+                                try:
+                                    for key in keys:
+                                        page.keyboard.down(key)
+                                        pressed.append(key)
+                                    time.sleep(step["hold_ms"] / 1000)
+                                finally:
+                                    for key in reversed(pressed):
+                                        try: page.keyboard.up(key)
+                                        except Exception: pass
+                            after = snapshot_now()
+                            result = executed_unverified("key_sequence", before, after)
                         else:
                             key = job.payload.get("key")
                             allowed = {"ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "Escape", "Shift", "Control", "Alt", "Tab", "Backspace", "Delete", "Home", "End", "PageUp", "PageDown"}
@@ -245,6 +282,7 @@ class BrowserWorker:
                             "agent_navigate": "navigate", "agent_click": "click",
                             "agent_type": "type_text", "agent_scroll": "scroll",
                             "agent_key_press": "key_press", "agent_key_down": "key_down", "agent_key_up": "key_up",
+                            "agent_key_sequence": "key_sequence",
                         }[job.name]
                         result = ActionReceipt(
                             action=action_name,
