@@ -510,6 +510,15 @@ class AgentOrchestrator:
                             self.performance.observe_latency("first_action", (time.perf_counter() - task_started) * 1000)
                     self.visual_memory.remember("action", f"{call.name}: {evaluation.status}",
                                                 receipt.after.dom_fingerprint if receipt.after else "")
+                    if receipt.after is not None:
+                        reaction = self.reaction_engine.observe(receipt.after)
+                        telemetry["perception"] = self.reaction_engine.stats()
+                        if self.performance is not None:
+                            self.performance.increment("perception_observations")
+                            if reaction.changed:
+                                self.performance.increment("perception_changes")
+                            if reaction.priority == "urgent":
+                                self.performance.increment("perception_urgent")
                     if receipt.before is not None and receipt.after is not None:
                         self.action_predictor.record(receipt.before.dom_fingerprint, call.name,
                                                      str(target), verified=evaluation.verified)
